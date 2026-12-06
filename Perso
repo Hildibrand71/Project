@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v12 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v13 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local VIM=game:GetService("VirtualInputManager")
@@ -29,10 +29,10 @@ end
 local good,msg=xpcall(function()
 
 local AC=Color3.fromRGB(78,168,255)
-local S={Farm=false,Atk=false,RM=false,Equip=true,Cam=false,Skill=false,Aura=false,Bring=false,BringAll=false,
- IK=false,HF=true,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,
- Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,
- FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=400,Hits=8,Off=6,Hgt=1,FS=90,
+local S={Farm=false,Atk=false,Equip=true,Skill=false,Aura=false,Bring=false,BringAll=false,
+ IK=false,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,
+ Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,qIdx=1,
+ FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=400,Off=6,Hgt=1,FS=90,
  AtkMs=160,HitMs=60,Mult=1,BringR=150,BringMax=10,BringMs=800,Keys="1,2,3,4"}
 local pt,fb,M,TABS={},nil,nil,{}
 local API={}
@@ -144,7 +144,6 @@ local function tele(cf)
  task.delay(.8,function() if os.clock()>=pu then pin=nil end end)
 end
 
--- conteneurs de mobs réels (on exclut TalkNPC)
 STEP="scan"
 local CONTAINERS={"CharactersAndNPCs","Dungeons","QuestTarget","Map"}
 local MC={}
@@ -164,9 +163,7 @@ local function scan()
    if v:IsA("Model") then
     local h=v:FindFirstChildOfClass("Humanoid")
     if h and v:FindFirstChild("HumanoidRootPart") then
-     if h.Health>0 and not P:GetPlayerFromCharacter(v) and v.Name~="SpawnPoint" then
-      table.insert(o,v)
-     end
+     if h.Health>0 and not P:GetPlayerFromCharacter(v) and v.Name~="SpawnPoint" then table.insert(o,v) end
     else go(v,dp+1) end
    elseif v:IsA("Folder") then go(v,dp+1) end
   end
@@ -208,28 +205,31 @@ local function find(kw)
 end
 
 STEP="dmg"
--- dégâts réels via DamageShare, sinon via PV
-local function dealtOf(m)
- local ds=m:FindFirstChild("DamageShare")
- if not ds then return nil end
- local v=ds:FindFirstChild(tostring(LP.UserId)) or ds:FindFirstChild(LP.Name)
- if v and v:IsA("ValueBase") then return tonumber(v.Value) end
- return nil
-end
-local function pctLost(m)
+local tr=setmetatable({},{__mode="k"})
+local function dmgPct(m)
  local h=m:FindFirstChildOfClass("Humanoid")
  if not h then return 0 end
  local e=tr[m]
- local mx=e and e.mx or h.MaxHealth
+ local mx=(e and e.mx) or h.MaxHealth
  if mx<=0 then return 0 end
- local d=dealtOf(m)
- if d and d>0 then return (d/mx)*100 end
+ local dc=m:FindFirstChild("DC")
+ if dc and dc:IsA("ValueBase") then
+  local v=tonumber(dc.Value)
+  if v and v>0 then return (v/mx)*100 end
+ end
+ local ds=m:FindFirstChild("DamageShare")
+ if ds then
+  local v=ds:FindFirstChild(tostring(LP.UserId)) or ds:FindFirstChild(LP.Name)
+  if v and v:IsA("ValueBase") then
+   local n=tonumber(v.Value)
+   if n and n>0 then return (n/mx)*100 end
+  end
+ end
  return ((mx-h.Health)/mx)*100
 end
 
 STEP="capture"
 local CAP={}
-local capturing=false
 local replaying=false
 local capCount=0
 if hookmetamethod then
@@ -282,7 +282,7 @@ local function equip()
 end
 local function atk(target)
  local now=os.clock()
- local gap=(S.RM and S.HitMs or S.AtkMs)/1000
+ local gap=(capCount>0 and S.HitMs or S.AtkMs)/1000
  if now-lastAtk < gap then return false end
  lastAtk=now
  if not T() and S.Equip then equip() end
@@ -303,34 +303,23 @@ local function atk(target)
    replaying=false
   end
   return true
- end
- if ATTACK then
-  pcall(function() ATTACK:FireServer() end)
-  if t then pcall(function() ATTACK:FireServer(t) end) end
- end
- if SWORD then pcall(function() SWORD:FireServer(t) end) end
- if t then pcall(function() t:Activate() end) end
- if target and target.HumanoidRootPart then clickAt(target.HumanoidRootPart.Position) end
- return true
 end
-local function tools()
- local o={} local c=LP.Character
- if c then for _,d in ipairs(c:GetChildren()) do if d:IsA("Tool") then table.insert(o,d) end end end
- local bp=LP:FindFirstChild("Backpack")
- if bp then for _,d in ipairs(bp:GetChildren()) do if d:IsA("Tool") then table.insert(o,d) end end end
- return o
+if ATTACK then
+ pcall(function() ATTACK:FireServer() end)
+ if t then pcall(function() ATTACK:FireServer(t) end) end
 end
-local tr=setmetatable({},{__mode="k"})
+if SWORD then pcall(function() SWORD:FireServer(t) end) end
+if t then pcall(function() t:Activate() end) end
+if target and target.HumanoidRootPart then clickAt(target.HumanoidRootPart.Position) end
+return true
+end
 local function hit(m)
  local h=m:FindFirstChildOfClass("Humanoid")
  if not h or h.Health<=0 then return end
  local e=tr[m]
- if not e or h.Health>=e.mx then e={mx=h.MaxHealth,n=0,d=false} tr[m]=e end
- e.n+=1
+ if not e or h.Health>=e.mx then e={mx=h.MaxHealth,d=false} tr[m]=e end
  if not S.IK or e.d then return end
- if pctLost(m)>=S.Pct or (S.HF and e.n>=S.Hits) then
-  e.d=true kill(m)
- end
+ if dmgPct(m)>=S.Pct then e.d=true kill(m) end
 end
 
 STEP="quests"
@@ -343,27 +332,27 @@ local function questDummies()
   if n:find("quest") and n:find("dummy") then
    local p=m:FindFirstChildOfClass("ProximityPrompt")
    if p and p.Enabled then
-    local num=tonumber(n:match("(%d+)")) or 0
-    local lvl=0
-    local info=m:FindFirstChild("Info")
-    if info then
-     for _,v in ipairs(info:GetChildren()) do
-      if v:IsA("ValueBase") and v.Name:lower():find("lev") then lvl=tonumber(v.Value) or 0 end
-     end
-    end
-    table.insert(out,{p=p,num=num,lvl=lvl,nm=m.Name,model=m})
+    table.insert(out,{
+     p=p,
+     num=tonumber(n:match("(%d+)")) or 0,
+     boss=(n:find("boss")~=nil),
+     nm=m.Name
+    })
    end
   end
  end
  table.sort(out,function(a,b)
-  if a.lvl~=b.lvl then return a.lvl>b.lvl end
+  if a.boss~=b.boss then return a.boss end
   return a.num>b.num
  end)
  return out
 end
 local function questMobs()
  local a=LP:GetAttribute("QuestMobs")
- if type(a)=="string" and #a>0 then return a end
+ if type(a)=="string" and #a>0 then
+  local first=a:match("([^,;]+)")
+  if first and #first>0 then return (first:gsub("^%s+",""):gsub("%s+$","")) end
+ end
  return nil
 end
 local function interact(p)
@@ -391,53 +380,43 @@ local function interact(p)
 end
 
 task.spawn(function()
- local lastTake=0
+ local lastRef=0
  while ok() do
   if S.Quest then
    local qm=questMobs()
    if qm then
-    if S.F~=qm then
-     S.F=qm
-     if fb then fb.Text=qm end
-    end
+    if S.F~=qm then S.F=qm if fb then fb.Text=qm end end
     S.Farm=true
     if pt.Farm then pt.Farm(true) end
-    if os.clock()-lastTake>12 then
-     lastTake=os.clock()
-     local d=questDummies()[1]
+    if os.clock()-lastRef>15 then
+     lastRef=os.clock()
+     local d=questDummies()[S.qIdx]
      if d then interact(d.p) end
     end
    else
-    local d=questDummies()[1]
-    if d then
+    local list=questDummies()
+    if #list>0 then
+     if S.qIdx>#list then S.qIdx=1 end
+     local d=list[S.qIdx]
      interact(d.p)
-     task.wait(1)
+     task.wait(1.4)
      local got=questMobs()
      if got then
       S.F=got
       if fb then fb.Text=got end
-      nt("Quête prise → "..got)
+      nt("Quête "..d.nm)
       S.Farm=true
       if pt.Farm then pt.Farm(true) end
+      lastRef=os.clock()
      else
-      nt("Quête : "..d.nm.." (niv "..d.lvl..")")
+      S.qIdx=S.qIdx+1
+      if S.qIdx>#list then S.qIdx=1 end
+      nt("Trop haut → "..(list[S.qIdx] and list[S.qIdx].nm or "?"))
      end
-    else
-     nt("Aucun mannequin de quête")
     end
    end
   end
-  if S.Dung then
-   local f=workspace:FindFirstChild("TalkNPC")
-   local p=f and f:FindFirstChild("Mugen Train Raid")
-   local pr=p and p:FindFirstChildOfClass("ProximityPrompt")
-   if pr then interact(pr) end
-  end
-  if S.Train then
-   local d=questDummies()[1]
-   if d then interact(d.p) end
-  end
-  task.wait(2.5)
+  task.wait(2)
  end
 end)
 
@@ -469,12 +448,12 @@ task.spawn(function()
      local e=tr[m]
      if e and not e.d and m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<=math.max(S.AR,70) then
       local h=m:FindFirstChildOfClass("Humanoid")
-      if h and h.Health>0 and pctLost(m)>=S.Pct then e.d=true kill(m) end
+      if h and h.Health>0 and dmgPct(m)>=S.Pct then e.d=true kill(m) end
      end
     end
    end
   end
-  task.wait(.3)
+  task.wait(.2)
  end
 end)
 task.spawn(function()
@@ -504,14 +483,6 @@ task.spawn(function()
      local cf=CFrame.new(dest)*faceTo(r,mp).Rotation
      if (dest-r.Position).Magnitude>200 then tele(cf)
      else pin=cf pu=os.clock()+.35 end
-     if S.Cam then
-      local cam=workspace.CurrentCamera
-      if cam then
-       local d=dest-mp
-       if d.Magnitude<.1 then d=Vector3.new(0,0,1) end
-       cam.CFrame=CFrame.lookAt(dest+(-d.Unit*14)+Vector3.new(0,6,0),mp+Vector3.new(0,2,0))
-      end
-     end
      if S.Atk and atk(m) then hit(m) end
     end
    end
@@ -660,41 +631,34 @@ STEP="report"
 local function push(o,...)
  for i=1,select("#",...) do o[#o+1]=tostring((select(i,...))) end
 end
-local function pathOf(o)
- local o2,p=pcall(function() return o:GetFullName() end)
- return o2 and p or "?"
-end
 local function buildReport()
  local o={}
- push(o,"== VENICE SCAN v12 ==")
- push(o,"tool:",T() and T().Name or "aucun")
+ push(o,"== VENICE SCAN v13 ==")
  push(o,"QuestMobs:",tostring(LP:GetAttribute("QuestMobs")))
- local qt=workspace:FindFirstChild("QuestTarget")
- if qt then
-  push(o,"--- QUESTTARGET ---")
-  for _,c in ipairs(qt:GetDescendants()) do
-   if c:IsA("BasePart") then push(o,pathOf(c)) end
-  end
- end
- push(o,"--- DAMAGESHARE (proche) ---")
- local m=near(1500)
+ push(o,"index quête:",S.qIdx)
+ local m=near(1200)
  if m then
+  push(o,"mob proche:",m.Name)
+  local dc=m:FindFirstChild("DC")
+  push(o,"DC:",dc and tostring(dc.Value) or "absent")
   local ds=m:FindFirstChild("DamageShare")
-  push(o,"mob:",m.Name)
   if ds then
-   for _,c in ipairs(ds:GetChildren()) do push(o,c.ClassName,c.Name,"=",tostring(c.Value)) end
-  else push(o,"pas de DamageShare") end
- end
- push(o,"--- MANNEQUINS DE QUETE ---")
- for _,d in ipairs(questDummies()) do
-  push(o,d.nm,"| niv:",d.lvl,"| num:",d.num)
-  local info=d.model:FindFirstChild("Info")
-  if info then
-   for _,c in ipairs(info:GetChildren()) do push(o,"  INFO",c.ClassName,c.Name,"=",tostring(c.Value)) end
+   push(o,"DamageShare enfants:",#ds:GetChildren())
+   for _,c in ipairs(ds:GetChildren()) do push(o,"  ",c.ClassName,c.Name,"=",tostring(c.Value)) end
   end
+  local h=m:FindFirstChildOfClass("Humanoid")
+  push(o,"PV:",h and (h.Health.."/"..h.MaxHealth) or "?")
+  push(o,"pct calculé:",string.format("%.2f",dmgPct(m)))
  end
- push(o,"--- MOBS ---")
- for i=1,math.min(#MC,40) do push(o,MC[i].Name,"|",pathOf(MC[i])) end
+ push(o,"--- PREMIER MANNEQUIN INFO ---")
+ local d=questDummies()[1]
+ if d then
+  push(o,"dummy:",d.nm)
+  local info=d.p.Parent:FindFirstChild("Info")
+  if info then
+   for _,c in ipairs(info:GetChildren()) do push(o,"  ",c.ClassName,c.Name,"=",tostring(c.Value)) end
+  else push(o,"pas de Info") end
+ end
  return table.concat(o,"\n")
 end
 local function deliver(txt,label)
@@ -707,7 +671,7 @@ local function deliver(txt,label)
 end
 
 STEP="config"
-local CF="vl2_v12.json"
+local CF="vl2_v13.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -787,7 +751,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v12"
+sub.Text="RightShift = masquer · v13"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -1062,7 +1026,7 @@ task.spawn(function()
   local w=T()
   local wp=w and w.Name or "aucune"
   if m then
-   stat.Text=("cible %s · dégâts %.0f%% · %s · remotes %d"):format(m.Name,pctLost(m),wp,capCount)
+   stat.Text=("cible %s · dégâts %.1f%% · %s · remotes %d"):format(m.Name,dmgPct(m),wp,capCount)
   else
    stat.Text="cible : - · arme "..wp.." · remotes "..capCount
   end
@@ -1073,7 +1037,6 @@ sec(c1,"AUTOMATISATION")
 tog(c1,"Auto Farm","Farm")
 tog(c1,"Auto Attack","Atk")
 tog(c1,"Auto équiper une arme","Equip")
-tog(c1,"Caméra sur la cible","Cam")
 tog(c1,"Auto Skill","Skill")
 tog(c1,"Kill Aura","Aura")
 sec(c1,"REMOTES")
@@ -1125,11 +1088,9 @@ end)
 
 STEP="ui:ik"
 local c2=tab("Insta Kill")
-sec(c2,"SEUIL")
+sec(c2,"SEUIL DE DÉGÂTS")
 tog(c2,"Instant Kill","IK")
 sld(c2,"Pourcentage requis","Pct",1,100)
-tog(c2,"Fallback par coups","HF")
-sld(c2,"Coups avant kill","Hits",1,40)
 sec(c2,"RÉGLAGES")
 sld(c2,"Profondeur de sortie","Dep",50,2000)
 btn(c2,"Tuer la cible maintenant (test)",function() API.killNow() end)
@@ -1139,10 +1100,8 @@ STEP="ui:quest"
 local c3=tab("Quêtes")
 sec(c3,"QUÊTES")
 tog(c3,"Auto Best Quest","Quest")
-btn(c3,"Prendre la meilleure quête",function() API.best() end)
-btn(c3,"Lire l'attribut QuestMobs",function()
- nt("QuestMobs = "..tostring(LP:GetAttribute("QuestMobs")))
-end)
+btn(c3,"Prendre la meilleure quête","API.best")
+btn(c3,"Reset l'index de quête",function() S.qIdx=1 nt("Index remis à 1") end)
 btn(c3,"Diagnostic",function() API.diag() end)
 local diagOut=new("TextLabel",c3)
 diagOut.Size=UDim2.new(1,0,0,150)
@@ -1301,36 +1260,39 @@ API.killNow=function()
  nt(("Test kill : %s · PV %d → %d"):format(m.Name,before,h.Health))
 end
 API.dmg=function()
- local m=near(500)
- if not m then return end
- local d=dealtOf(m)
- nt(("Dégâts lus : %s · %s"):format(m.Name,d and tostring(d) or "pas de DamageShare"))
+ local m=near(600)
+ if not m then nt("Aucun mob") return end
+ local dc=m:FindFirstChild("DC")
+ nt(("Dégâts : %s · DC %s · calculé %.1f%%"):format(m.Name,dc and tostring(dc.Value) or "absent",dmgPct(m)))
 end
 API.diag=function()
  local out=API.diagOut
  if not out then return end
  local l={}
  l[#l+1]="QuestMobs = "..tostring(LP:GetAttribute("QuestMobs"))
+ l[#l+1]="index = "..S.qIdx
  local d=questDummies()
  l[#l+1]="mannequins: "..#d
- for i=1,math.min(#d,5) do l[#l+1]=d[i].nm.." niv "..d[i].lvl end
+ for i=1,math.min(#d,4) do l[#l+1]="  "..d[i].nm end
  local m=near(1000)
  if m then
-  l[#l+1]="mob proche: "..m.Name
-  l[#l+1]="DamageShare: "..tostring(m:FindFirstChild("DamageShare")~=nil)
+  l[#l+1]="mob: "..m.Name
+  local dc=m:FindFirstChild("DC")
+  l[#l+1]="DC: "..(dc and tostring(dc.Value) or "absent")
   local ds=m:FindFirstChild("DamageShare")
-  if ds then for _,c in ipairs(ds:GetChildren()) do l[#l+1]="  "..c.Name.."="..tostring(c.Value) end end
+  l[#l+1]="DamageShare: "..(ds and (#ds:GetChildren()).." enfants" or "absent")
+  l[#l+1]="calculé: "..string.format("%.1f",dmgPct(m)).."%"
  end
  out.Text=table.concat(l,"\n")
  warn("[VENICE DIAG]\n"..out.Text)
 end
 API.best=function()
- local d=questDummies()[1]
- if not d then nt("Aucun mannequin") return end
+ local list=questDummies()
+ if #list==0 then nt("Aucun mannequin") return end
+ local d=list[S.qIdx] or list[1]
  interact(d.p)
- task.wait(1)
- local got=questMobs()
- nt("Quête: "..d.nm.." | cible: "..tostring(got))
+ task.wait(1.3)
+ nt("Tenté: "..d.nm.." | cible: "..tostring(questMobs()))
 end
 API.tpName=function(kw)
  local m=find(kw)
@@ -1363,6 +1325,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v12 chargé — RightShift pour masquer")
+nt("Venice v13 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
