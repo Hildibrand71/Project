@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v14 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v15 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local VIM=game:GetService("VirtualInputManager")
@@ -82,10 +82,18 @@ RS.RenderStepped:Connect(function()
  r.CFrame=pin
 end)
 
-local function faceTo(r,pos)
- local d=r.Position
- return CFrame.lookAt(d,Vector3.new(pos.X,d.Y,pos.Z))
+-- lookAt sûr, gère le regard vers le bas et l'axe vertical pur
+local function lookAtSafe(from,to)
+ local d=to-from
+ if d.Magnitude<0.6 then
+  return CFrame.lookAt(from,from+Vector3.new(0,-1,0.1))
+ end
+ if math.abs(d.X)<0.08 and math.abs(d.Z)<0.08 then
+  return CFrame.lookAt(from,to+Vector3.new(0.1,0,0.1))
+ end
+ return CFrame.lookAt(from,to)
 end
+
 local function clickAt(worldPos)
  local cam=workspace.CurrentCamera
  if not cam then return false end
@@ -206,34 +214,46 @@ end
 
 STEP="dmg"
 local tr=setmetatable({},{__mode="k"})
-local function dmgPct(m)
+
+local function ensure(m)
  local h=m:FindFirstChildOfClass("Humanoid")
- if not h then return 0 end
+ if not h then return nil end
  local e=tr[m]
- local mx=(e and e.mx) or h.MaxHealth
- if mx<=0 then return 0 end
+ if not e or e.mx~=h.MaxHealth then
+  e={mx=h.MaxHealth,dmg=0,seen=h.Health,d=false}
+  tr[m]=e
+ end
+ if h.Health>e.seen then e.seen=h.Health end
+ if e.dmg>0 and h.Health>=e.mx*0.999 and e.seen<e.mx*0.999 then
+  e.dmg=0 e.d=false e.seen=h.Health
+ end
+ return e,h
+end
+
+local function sample(m)
+ local e,h=ensure(m)
+ if not e then return 0 end
+ local cand=e.mx-h.Health
  local dc=m:FindFirstChild("DC")
  if dc and dc:IsA("ValueBase") then
   local v=tonumber(dc.Value)
-  if v and v>0 then return (v/mx)*100 end
+  if v and v>cand then cand=v end
  end
  local ds=m:FindFirstChild("DamageShare")
  if ds then
   local v=ds:FindFirstChild(tostring(LP.UserId)) or ds:FindFirstChild(LP.Name)
   if v and v:IsA("ValueBase") then
    local n=tonumber(v.Value)
-   if n and n>0 then return (n/mx)*100 end
+   if n and n>cand then cand=n end
   end
  end
- return ((mx-h.Health)/mx)*100
+ if cand>e.dmg then e.dmg=cand end
+ return e.dmg
 end
-local function dmgRaw(m)
- local dc=m:FindFirstChild("DC")
- if dc and dc:IsA("ValueBase") then return tonumber(dc.Value) or 0 end
- local h=m:FindFirstChildOfClass("Humanoid")
- local e=tr[m]
- if h and e then return e.mx-h.Health end
- return 0
+local function dmgPct(m)
+ local e=ensure(m)
+ if not e or e.mx<=0 then return 0 end
+ return (sample(m)/e.mx)*100
 end
 
 STEP="capture"
@@ -321,17 +341,8 @@ if t then pcall(function() t:Activate() end) end
 if target and target.HumanoidRootPart then clickAt(target.HumanoidRootPart.Position) end
 return true
 end
-local function hit(m)
- local h=m:FindFirstChildOfClass("Humanoid")
- if not h or h.Health<=0 then return end
- local e=tr[m]
- if not e or h.Health>=e.mx then e={mx=h.MaxHealth,d=false} tr[m]=e end
- if not S.IK or e.d then return end
- if dmgPct(m)>=S.Pct then e.d=true kill(m) end
-end
 
 STEP="quests"
--- paliers de niveau (Trello, ordre des mannequins)
 local QN={{1,10},{10,30},{30,50},{50,70},{70,100},{100,130},{130,150},{700,750},{750,800},{800,850},{850,900},{900,950}}
 local QB={{150,175},{175,200},{200,250},{250,300},{300,350},{350,375},{375,400},{400,450},{450,475},{475,500},{500,525},{525,550},{550,575},{575,625},{625,700},{950,1000},{1000,1050},{1050,1100},{1100,1150},{1150,1200},{1200,1250},{1250,1300},{1300,1400},{1400,1475},{1475,1525},{1525,1650},{1650,1850},{1850,2000}}
 
@@ -388,9 +399,7 @@ local function eligible()
  for _,d in ipairs(list) do
   if d.lvl and d.lvl[1]<=lvl then table.insert(out,d) end
  end
- if #out==0 then
-  return {list[#list]},lvl
- end
+ if #out==0 then return {list[#list]},lvl end
  return out,lvl
 end
 
@@ -459,7 +468,7 @@ task.spawn(function()
      else
       S.qIdx=S.qIdx+1
       if S.qIdx>#list then S.qIdx=1 end
-      nt("Refus (niv "..lvl..") → "..(list[S.qIdx] and list[S.qIdx].nm or "?"))
+      nt("Refus → "..(list[S.qIdx] and list[S.qIdx].nm or "?"))
      end
     end
    end
@@ -493,10 +502,11 @@ task.spawn(function()
    local r=R()
    if r then
     for _,m in ipairs(mobs(false)) do
-     local e=tr[m]
-     if e and not e.d and m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<=math.max(S.AR,70) then
-      local h=m:FindFirstChildOfClass("Humanoid")
-      if h and h.Health>0 and dmgPct(m)>=S.Pct then e.d=true kill(m) end
+     if m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<=math.max(S.AR,80) then
+      local e=ensure(m)
+      if e and not e.d and e.mx>0 then
+       if (sample(m)/e.mx)*100>=S.Pct then e.d=true kill(m) end
+      end
      end
     end
    end
@@ -504,6 +514,7 @@ task.spawn(function()
   task.wait(.2)
  end
 end)
+
 task.spawn(function()
  while ok() do
   if S.Farm then
@@ -526,12 +537,13 @@ task.spawn(function()
     if r then
      local mp=m.HumanoidRootPart.Position
      local o=r.Position-mp
-     if o.Magnitude<.1 then o=Vector3.new(0,0,1) end
-     local dest=mp+o.Unit*S.Off+Vector3.new(0,S.Hgt,0)
-     local cf=CFrame.new(dest)*faceTo(r,mp).Rotation
+     local horiz=Vector3.new(o.X,0,o.Z)
+     if horiz.Magnitude<.1 then horiz=Vector3.new(0,0,1) end
+     local dest=mp+horiz.Unit*S.Off+Vector3.new(0,S.Hgt,0)
+     local cf=lookAtSafe(dest,mp+Vector3.new(0,1.5,0))
      if (dest-r.Position).Magnitude>200 then tele(cf)
      else pin=cf pu=os.clock()+.35 end
-     if S.Atk and atk(m) then hit(m) end
+     if S.Atk then atk(m) end
     end
    end
   end
@@ -562,8 +574,8 @@ task.spawn(function()
     if #l>0 then
      ai=(ai%#l)+1
      local m=l[ai]
-     r.CFrame=faceTo(r,m.HumanoidRootPart.Position)
-     if atk(m) then hit(m) end
+     r.CFrame=lookAtSafe(r.Position,m.HumanoidRootPart.Position+Vector3.new(0,1.5,0))
+     if atk(m) then end
     end
    end
   end
@@ -681,15 +693,16 @@ local function push(o,...)
 end
 local function buildReport()
  local o={}
- push(o,"== VENICE SCAN v14 ==")
- push(o,"niveau lu:",playerLevel())
- push(o,"QuestMobs:",tostring(LP:GetAttribute("QuestMobs")))
- local l=eligible()
- push(o,"quêtes éligibles:",#l)
- for i=1,math.min(#l,5) do push(o,"  ",l[i].nm,"niv",l[i].lvl and (l[i].lvl[1].."-"..l[i].lvl[2]) or "?") end
+ push(o,"== VENICE SCAN v15 ==")
+ push(o,"niveau:",playerLevel())
  local m=near(1200)
  if m then
-  push(o,"mob:",m.Name,"DC:",tostring(dmgRaw(m)),"pct:",string.format("%.1f",dmgPct(m)))
+  local e=ensure(m)
+  push(o,"mob:",m.Name,"max:",e and e.mx or "?","dmg max:",e and e.dmg or 0,"pct:",string.format("%.2f",dmgPct(m)))
+  local dc=m:FindFirstChild("DC")
+  push(o,"DC brut:",dc and tostring(dc.Value) or "absent")
+  local h=m:FindFirstChildOfClass("Humanoid")
+  push(o,"PV:",h and (h.Health.."/"..h.MaxHealth) or "?")
   local ds=m:FindFirstChild("DamageShare")
   if ds then for _,c in ipairs(ds:GetChildren()) do push(o,"  ",c.Name,"=",tostring(c.Value)) end end
  end
@@ -705,7 +718,7 @@ local function deliver(txt,label)
 end
 
 STEP="config"
-local CF="vl2_v14.json"
+local CF="vl2_v15.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -785,7 +798,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v14"
+sub.Text="RightShift = masquer · v15"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -1057,14 +1070,13 @@ stat.Text="cible : -"
 task.spawn(function()
  while ok() do
   local m=near(400)
-  local w=T()
-  local wp=w and w.Name or "aucune"
   if m then
-   stat.Text=("cible %s · dmg %d (%.1f%%) · %s"):format(m.Name,dmgRaw(m),dmgPct(m),wp)
+   local e=ensure(m)
+   stat.Text=("cible %s · dmg %d/%d (%.1f%%)"):format(m.Name,e and e.dmg or 0,e and e.mx or 0,e and ((e.dmg/e.mx)*100) or 0)
   else
-   stat.Text="cible : - · arme "..wp
+   stat.Text="cible : -"
   end
-  task.wait(.35)
+  task.wait(.3)
  end
 end)
 sec(c1,"AUTOMATISATION")
@@ -1127,6 +1139,7 @@ tog(c2,"Instant Kill","IK")
 sld(c2,"Pourcentage requis","Pct",1,100)
 sec(c2,"RÉGLAGES")
 sld(c2,"Profondeur de sortie","Dep",50,2000)
+btn(c2,"Calibrer les dégâts",function() API.calib() end)
 btn(c2,"Tuer la cible maintenant (test)",function() API.killNow() end)
 btn(c2,"Lire les dégâts sur la cible",function() API.dmg() end)
 
@@ -1311,10 +1324,31 @@ API.killNow=function()
  task.wait(.3)
  nt(("Test kill : %s · PV %d → %d"):format(m.Name,before,h.Health))
 end
+API.calib=function()
+ local m=near(600)
+ if not m then nt("Aucun mob") return end
+ local function snap()
+  local h=m:FindFirstChildOfClass("Humanoid")
+  local dc=m:FindFirstChild("DC")
+  local ds=m:FindFirstChild("DamageShare")
+  local dv=nil
+  if ds then
+   local v=ds:FindFirstChild(tostring(LP.UserId)) or ds:FindFirstChild(LP.Name)
+   if v and v:IsA("ValueBase") then dv=tonumber(v.Value) end
+  end
+  return tostring(h and h.Health),tostring(dc and dc.Value),tostring(dv)
+ end
+ local a1,a2,a3=snap()
+ nt("Frappe le mob 2 secondes...")
+ task.wait(2)
+ local b1,b2,b3=snap()
+ nt(("PV %s→%s | DC %s→%s | Share %s→%s"):format(a1,b1,a2,b2,a3,b3))
+end
 API.dmg=function()
  local m=near(600)
  if not m then nt("Aucun mob") return end
- nt(("Dégâts : %s · DC %d · %.1f%% / seuil %d%%"):format(m.Name,dmgRaw(m),dmgPct(m),S.Pct))
+ local e=ensure(m)
+ nt(("Dégâts max gardés : %d/%d · %.1f%% / seuil %d%%"):format(e.dmg,e.mx,(e.dmg/e.mx)*100,S.Pct))
 end
 API.diag=function()
  local out=API.diagOut
@@ -1322,13 +1356,13 @@ API.diag=function()
  local l={}
  l[#l+1]="niveau lu: "..playerLevel()
  local e,lv=eligible()
- l[#l+1]="éligibles: "..#e.." (niv "..lv..")"
- for i=1,math.min(#e,4) do l[#l+1]="  "..e[i].nm end
+ l[#l+1]="éligibles: "..#e
  local m=near(1000)
  if m then
+  local t=ensure(m)
   l[#l+1]="mob: "..m.Name
-  l[#l+1]="DC: "..tostring(dmgRaw(m))
-  l[#l+1]="calculé: "..string.format("%.1f",dmgPct(m)).."%"
+  l[#l+1]="max: "..t.mx.." dmg: "..t.dmg
+  l[#l+1]="pct: "..string.format("%.2f",(t.dmg/t.mx)*100)
  end
  out.Text=table.concat(l,"\n")
  warn("[VENICE DIAG]\n"..out.Text)
@@ -1373,6 +1407,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v14 chargé — RightShift pour masquer")
+nt("Venice v15 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
