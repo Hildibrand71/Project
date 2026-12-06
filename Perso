@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v10 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v11 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local VIM=game:GetService("VirtualInputManager")
@@ -6,6 +6,7 @@ local TS=game:GetService("TweenService")
 local RS=game:GetService("RunService")
 local HS=game:GetService("HttpService")
 local VU=game:GetService("VirtualUser")
+local RS2=game:GetService("ReplicatedStorage")
 local LP=P.LocalPlayer
 local PG=LP:WaitForChild("PlayerGui")
 if getgenv().VL2 then pcall(function() getgenv().VL2:Destroy() end) end
@@ -35,6 +36,7 @@ local S={Farm=false,Atk=false,RM=false,Equip=true,Cam=false,Skill=false,Aura=fal
  AtkMs=160,HitMs=60,Mult=1,BringR=150,BringMax=10,BringMs=800,Keys="1,2,3,4"}
 local pt,fb,M,TABS={},nil,nil,{}
 local API={}
+local LAST=""
 local sg=Instance.new("ScreenGui")
 sg.Name="VL2" sg.ResetOnSpawn=false sg.IgnoreGuiInset=true sg.DisplayOrder=999 sg.Parent=PG
 getgenv().VL2=sg
@@ -193,19 +195,31 @@ end
 
 STEP="capture"
 local CAP={}
+local CALLS={}
+local capturing=false
 local replaying=false
-local COMBAT="damage|hit|dmg|attack|slash|combat|swing|strike"
-local function isCombat(n)
- return n:lower():find(COMBAT) ~= nil
-end
+local COMBAT="damage|hit|dmg|attack|slash|combat|swing|strike|skill|breath"
+local function isCombat(n) return n:lower():find(COMBAT)~=nil end
 local capCount=0
 if hookmetamethod then
  pcall(function()
   local old
   old=hookmetamethod(game,"__namecall",function(self,...)
    local m=getnamecallmethod()
-   if not replaying and (m=="FireServer" or m=="InvokeServer") and typeof(self)=="Instance" then
-    if isCombat(self.Name) then
+   if typeof(self)=="Instance" then
+    if capturing and (m=="FireServer" or m=="InvokeServer" or m=="Activate") then
+     local a={...}
+     local parts={}
+     for i=1,math.min(select("#",...),5) do
+      local v=a[i]
+      local t=typeof(v)
+      if t=="Instance" then parts[i]=v.ClassName..":"..v.Name
+      elseif t=="Vector3" then parts[i]=("V3(%.0f,%.0f,%.0f)"):format(v.X,v.Y,v.Z)
+      else parts[i]=tostring(v) end
+     end
+     table.insert(CALLS,("%s %s.%s(%s)"):format(m,self:GetFullName(),self.ClassName,table.concat(parts,", ")))
+    end
+    if not replaying and (m=="FireServer" or m=="InvokeServer") and isCombat(self.Name) then
      local a={...}
      CAP[self]={a=a,n=select("#",...),inv=(m=="InvokeServer")}
      capCount=0
@@ -216,7 +230,6 @@ if hookmetamethod then
   end)
  end)
 end
-
 local function replay(target)
  local hrp=target and target:FindFirstChild("HumanoidRootPart")
  for remote,e in pairs(CAP) do
@@ -224,15 +237,10 @@ local function replay(target)
   for i=1,e.n do
    local v=e.a[i]
    local t=typeof(v)
-   if t=="Instance" and v:IsA("Model") and v:FindFirstChildOfClass("Humanoid") then
-    args[i]=target
-   elseif t=="Vector3" and hrp then
-    args[i]=hrp.Position
-   elseif t=="number" and S.Mult>1 and isCombat(remote.Name) and v>0 and v<1e5 then
-    args[i]=v*S.Mult
-   else
-    args[i]=v
-   end
+   if t=="Instance" and v:IsA("Model") and v:FindFirstChildOfClass("Humanoid") then args[i]=target
+   elseif t=="Vector3" and hrp then args[i]=hrp.Position
+   elseif t=="number" and S.Mult>1 and v>0 and v<1e5 then args[i]=v*S.Mult
+   else args[i]=v end
   end
   replaying=true
   pcall(function()
@@ -278,15 +286,11 @@ local function atk(target)
  local gap=(S.RM and S.HitMs or S.AtkMs)/1000
  if now-lastAtk < gap then return false end
  lastAtk=now
- if S.RM and capCount>0 then
-  replay(target)
-  return true
- end
+ if S.RM and capCount>0 then replay(target) return true end
  if not T() and S.Equip then equip() end
  local t=T()
  if t then pcall(function() t:Activate() end) end
- if target and target.HumanoidRootPart then
-  clickAt(target.HumanoidRootPart.Position)
+ if target and target.HumanoidRootPart then clickAt(target.HumanoidRootPart.Position)
  else
   local r=R()
   if r then clickAt(r.Position) end
@@ -531,7 +535,7 @@ local function questNPCs()
  for _,d in ipairs(workspace:GetDescendants()) do
   if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then
    local n=d.Name:lower()
-   if n:find("quest") or n:find("mission") or n:find("giver") or n:find("trainer") then
+   if n:find("quest") or n:find("mission") or n:find("giver") or n:find("trainer") or n:find("npc") then
     local it=nil
     for _,c in ipairs(d:GetDescendants()) do
      if c:IsA("ProximityPrompt") then it=c break end
@@ -608,9 +612,7 @@ task.spawn(function()
    local done=false
    for _,p in ipairs(ps) do
     local t=(p:IsA("ProximityPrompt") and (p.ActionText.." "..p.ObjectText) or p.Name):lower()
-    if t:find("complete") or t:find("turn") or t:find("claim") or t:find("reward") then
-     interact(p) done=true break
-    end
+    if t:find("complete") or t:find("turn") or t:find("claim") or t:find("reward") then interact(p) done=true break end
    end
    if not done then
     local b,bl=nil,-1
@@ -647,6 +649,99 @@ task.spawn(function()
  end
 end)
 
+STEP="scanreport"
+local function push(out,...)
+ for i=1,select("#",...) do out[#out+1]=tostring((select(i,...))) end
+end
+local function pathOf(o)
+ local okp,p=pcall(function() return o:GetFullName() end)
+ return okp and p or "?"
+end
+local function buildReport()
+ local out={}
+ push(out,"== VENICE SCAN == v11")
+ push(out,"place:",game.PlaceId,game.Name)
+ push(out,"job:",game.JobId)
+ local h=H()
+ push(out,"character:",LP.Character and LP.Character.Name or "none")
+ if h then push(out,"HP:",h.Health,"/",h.MaxHealth) end
+ push(out,"tool équipé:",T() and T().Name or "aucun")
+ push(out,"--- ATTRIBUTS JOUEUR ---")
+ for k,v in pairs(LP:GetAttributes()) do push(out,k,"=",v) end
+ local ls=LP:FindFirstChild("leaderstats")
+ if ls then
+  push(out,"--- LEADERSTATS ---")
+  for _,c in ipairs(ls:GetChildren()) do push(out,c.ClassName,c.Name,"=",tostring(c.Value)) end
+ end
+ push(out,"--- WORKSPACE (1er niveau) ---")
+ for _,c in ipairs(workspace:GetChildren()) do
+  if c:IsA("Model") or c:IsA("Folder") then push(out,c.ClassName,c.Name) end
+ end
+ push(out,"--- REPLICATEDSTORAGE ---")
+ local n=0
+ for _,d in ipairs(RS2:GetDescendants()) do
+  if n>200 then break end
+  if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("BindableEvent") or d:IsA("UnreliableRemoteEvent") then
+   n+=1 push(out,d.ClassName,pathOf(d))
+  end
+ end
+ push(out,"remotes trouvées:",n)
+ push(out,"--- TOOLS ---")
+ for _,t in ipairs(tools()) do
+  push(out,"TOOL",pathOf(t))
+  for _,c in ipairs(t:GetDescendants()) do
+   if c:IsA("RemoteEvent") or c:IsA("RemoteFunction") then push(out,"  ",c.ClassName,c.Name) end
+  end
+ end
+ push(out,"--- PROMPTS ---")
+ local pn=0
+ for _,d in ipairs(workspace:GetDescendants()) do
+  if pn>80 then break end
+  if d:IsA("ProximityPrompt") then
+   pn+=1
+   push(out,pathOf(d),"| O:",d.ObjectText,"| A:",d.ActionText,"| en:",tostring(d.Enabled),"| dist:",d.MaxActivationDistance)
+  end
+ end
+ push(out,"prompts:",pn)
+ push(out,"--- CLICKDETECTORS ---")
+ local cn=0
+ for _,d in ipairs(workspace:GetDescendants()) do
+  if cn>40 then break end
+  if d:IsA("ClickDetector") then cn+=1 push(out,pathOf(d)) end
+ end
+ push(out,"clickdetectors:",cn)
+ push(out,"--- NPC / MOBS ---")
+ local mn=0
+ for _,m in ipairs(MC) do
+  if mn>60 then break end
+  mn+=1
+  local mh=m:FindFirstChildOfClass("Humanoid")
+  local kids={}
+  for _,c in ipairs(m:GetChildren()) do kids[#kids+1]=c.ClassName..":"..c.Name end
+  push(out,m.Name,"| HP:",mh and mh.MaxHealth or "?","| parent:",tostring(m.Parent and m.Parent.Name),"|",table.concat(kids,","))
+ end
+ push(out,"mobs:",#MC)
+ push(out,"--- PLAYERGUI ---")
+ for _,c in ipairs(PG:GetChildren()) do
+  push(out,c.ClassName,c.Name)
+  for _,d in ipairs(c:GetDescendants()) do
+   if (d:IsA("StringValue") or d:IsA("NumberValue")) then push(out,"  VAL",d.Name,"=",tostring(d.Value)) end
+   if d:IsA("TextLabel") and (d.Text:lower():find("quest") or d.Text:lower():find("kill") or d.Text:lower():find("objectif")) then
+    push(out,"  TXT",d.Text)
+   end
+  end
+ end
+ return table.concat(out,"\n")
+end
+local function deliver(txt,label)
+ LAST=txt
+ if setclipboard then pcall(setclipboard,txt) end
+ if writefile then pcall(writefile,"vl2_scan.txt",txt) end
+ warn("["..label.."]\n"..txt)
+ nt(label.." — copié")
+ if API.repOut then API.repOut.Text=txt:sub(1,3000) end
+end
+
 STEP="serverhop"
 local function hop()
  pcall(function()
@@ -663,7 +758,7 @@ local function hop()
 end
 
 STEP="config"
-local CF="vl2_v10.json"
+local CF="vl2_v11.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -678,7 +773,7 @@ local function ld()
 end
 ld()
 
--- ================= UI =================
+-- ================= HUD =================
 STEP="ui:init"
 local uok,uerr=pcall(function()
 local function new(cls,par)
@@ -743,7 +838,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v10"
+sub.Text="RightShift = masquer · v11"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -775,9 +870,7 @@ fab.MouseButton1Click:Connect(function() M.Visible=true fab.Visible=false end)
 STEP="ui:drag"
 local dr,s0,o0=false,nil,nil
 B.InputBegan:Connect(function(i)
- if i.UserInputType==Enum.UserInputType.MouseButton1 then
-  dr=true s0=i.Position o0=M.Position
- end
+ if i.UserInputType==Enum.UserInputType.MouseButton1 then dr=true s0=i.Position o0=M.Position end
 end)
 UI.InputChanged:Connect(function(i)
  if dr and i.UserInputType==Enum.UserInputType.MouseMovement then
@@ -809,10 +902,7 @@ CT.Position=UDim2.fromOffset(126,44)
 CT.BackgroundTransparency=1
 
 local od=0
-local function nx()
- od+=1
- return od
-end
+local function nx() od+=1 return od end
 
 STEP="ui:tabdef"
 local function tab(nm)
@@ -1020,16 +1110,14 @@ stat.Text="cible : -"
 task.spawn(function()
  while ok() do
   local m=near(400)
-  local r=R()
   local w=T()
   local wp=w and w.Name or "aucune"
-  local base="remotes "..capCount
-  if m and r then
+  if m then
    local h=m:FindFirstChildOfClass("Humanoid")
    local hp=h and math.floor((h.Health/h.MaxHealth)*100) or 0
-   stat.Text=("cible %s · PV %d%% · %s · %s"):format(m.Name,hp,wp,base)
+   stat.Text=("cible %s · PV %d%% · %s · remotes %d"):format(m.Name,hp,wp,capCount)
   else
-   stat.Text="cible : - · arme "..wp.." · "..base
+   stat.Text="cible : - · arme "..wp.." · remotes "..capCount
   end
   task.wait(.4)
  end
@@ -1047,8 +1135,7 @@ sld(c1,"Intervalle remote (ms)","HitMs",20,600)
 sld(c1,"Multiplicateur de dégâts","Mult",1,100)
 btn(c1,"Vider la capture",function()
  for k in pairs(CAP) do CAP[k]=nil end
- capCount=0
- nt("Capture vidée")
+ capCount=0 nt("Capture vidée")
 end)
 sec(c1,"RÉGLAGES")
 sld(c1,"Délai clic (ms)","AtkMs",60,1000)
@@ -1109,7 +1196,7 @@ tog(c3,"Auto Best Quest","Quest")
 btn(c3,"Prendre la plus haute",function() API.best() end)
 btn(c3,"Diagnostic des sources",function() API.diag() end)
 local diagOut=new("TextLabel",c3)
-diagOut.Size=UDim2.new(1,0,0,130)
+diagOut.Size=UDim2.new(1,0,0,140)
 diagOut.BackgroundColor3=Color3.fromRGB(18,18,24)
 diagOut.BorderSizePixel=0
 diagOut.Font=Enum.Font.Code
@@ -1120,6 +1207,39 @@ diagOut.TextYAlignment=Enum.TextYAlignment.Top
 diagOut.TextColor3=Color3.fromRGB(170,200,170)
 diagOut.LayoutOrder=nx()
 diagOut.Text="diagnostic : -"
+
+STEP="ui:scan"
+local c9=tab("Scan")
+sec(c9,"RAPPORT")
+btn(c9,"Scan complet",function() deliver(buildReport(),"SCAN") end)
+btn(c9,"Capturer les remotes 10s",function()
+ for i=#CALLS,1,-1 do CALLS[i]=nil end
+ capturing=true
+ nt("Capture en cours, frappe un mob")
+ task.delay(10,function()
+  capturing=false
+  local t=table.concat(CALLS,"\n")
+  if #CALLS==0 then t="(aucun appel capturé)" end
+  deliver("== APPELS CAPTURÉS ==\n"..t,"CAPTURE")
+ end)
+end)
+btn(c9,"Recopier le dernier rapport",function()
+ if LAST=="" then nt("Aucun rapport") return end
+ if setclipboard then pcall(setclipboard,LAST) end
+ nt("Recopié")
+end)
+local repOut=new("TextLabel",c9)
+repOut.Size=UDim2.new(1,0,0,180)
+repOut.BackgroundColor3=Color3.fromRGB(18,18,24)
+repOut.BorderSizePixel=0
+repOut.Font=Enum.Font.Code
+repOut.TextSize=9
+repOut.TextWrapped=true
+repOut.TextXAlignment=Enum.TextXAlignment.Left
+repOut.TextYAlignment=Enum.TextYAlignment.Top
+repOut.TextColor3=Color3.fromRGB(160,190,220)
+repOut.LayoutOrder=nx()
+repOut.Text="rapport : -"
 
 STEP="ui:dungeon"
 local c4=tab("Donjon")
@@ -1187,6 +1307,7 @@ TABS["Combat"].sc.Visible=true
 API.curSel=curSel
 API.listHost=listHost
 API.diagOut=diagOut
+API.repOut=repOut
 end)
 
 if not uok then err("UI: "..tostring(uerr)) end
@@ -1228,8 +1349,7 @@ API.rebuildMobs=function()
    if API.curSel then API.curSel.Text="sélection : "..nm end
    S.Farm=true
    if pt.Farm then pt.Farm(true) end
-   sv()
-   nt("Cible : "..nm)
+   sv() nt("Cible : "..nm)
   end)
  end
  nt(#names.." types de mobs")
@@ -1257,19 +1377,17 @@ API.diag=function()
  local out=API.diagOut
  if not out then return end
  local lines={}
- table.insert(lines,"prompts total : "..#prm({""}) )
+ lines[#lines+1]="prompts totaux : "..#prm({""})
  local q=allQuestSources()
- table.insert(lines,"sources de quête : "..#q)
+ lines[#lines+1]="sources de quête : "..#q
  for i=1,math.min(#q,8) do
   local p=q[i]
   if p:IsA("ProximityPrompt") then
-   table.insert(lines,"P \""..p.ObjectText.."\" / \""..p.ActionText.."\"")
+   lines[#lines+1]="P \""..p.ObjectText.."\" / \""..p.ActionText.."\""
   else
-   table.insert(lines,"C "..p.Name.." dans "..tostring(p.Parent and p.Parent.Name))
+   lines[#lines+1]="C "..p.Name.." dans "..tostring(p.Parent and p.Parent.Name)
   end
  end
- local npc=questNPCs()
- table.insert(lines,"PNJ interactifs : "..#npc)
  out.Text=table.concat(lines,"\n")
  warn("[VENICE DIAG]\n"..out.Text)
 end
@@ -1318,6 +1436,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v10 chargé — RightShift pour masquer")
+nt("Venice v11 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
