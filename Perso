@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v11 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v12 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local VIM=game:GetService("VirtualInputManager")
@@ -144,25 +144,39 @@ local function tele(cf)
  task.delay(.8,function() if os.clock()>=pu then pin=nil end end)
 end
 
+-- conteneurs de mobs réels (on exclut TalkNPC)
 STEP="scan"
+local CONTAINERS={"CharactersAndNPCs","Dungeons","QuestTarget","Map"}
 local MC={}
+local function containers()
+ local o={}
+ for _,n in ipairs(CONTAINERS) do
+  local f=workspace:FindFirstChild(n)
+  if f then table.insert(o,f) end
+ end
+ return o
+end
 local function scan()
  local o={}
  local function go(n,dp)
-  if dp>3 then return end
+  if dp>4 then return end
   for _,v in ipairs(n:GetChildren()) do
    if v:IsA("Model") then
     local h=v:FindFirstChildOfClass("Humanoid")
     if h and v:FindFirstChild("HumanoidRootPart") then
-     if h.Health>0 and not P:GetPlayerFromCharacter(v) then table.insert(o,v) end
+     if h.Health>0 and not P:GetPlayerFromCharacter(v) and v.Name~="SpawnPoint" then
+      table.insert(o,v)
+     end
     else go(v,dp+1) end
    elseif v:IsA("Folder") then go(v,dp+1) end
   end
  end
- go(workspace,0)
+ local c=containers()
+ if #c==0 then go(workspace,0) else for _,x in ipairs(c) do go(x,0) end end
  MC=o
 end
-task.spawn(function() while ok() do scan() task.wait(1.2) end end)
+task.spawn(function() while ok() do scan() task.wait(1) end end)
+
 local function mobs(v,raw)
  local o={}
  local f=S.F:lower()
@@ -193,35 +207,39 @@ local function find(kw)
  for _,m in ipairs(MC) do if m.Name:lower():find(kw,1,true) then return m end end
 end
 
+STEP="dmg"
+-- dégâts réels via DamageShare, sinon via PV
+local function dealtOf(m)
+ local ds=m:FindFirstChild("DamageShare")
+ if not ds then return nil end
+ local v=ds:FindFirstChild(tostring(LP.UserId)) or ds:FindFirstChild(LP.Name)
+ if v and v:IsA("ValueBase") then return tonumber(v.Value) end
+ return nil
+end
+local function pctLost(m)
+ local h=m:FindFirstChildOfClass("Humanoid")
+ if not h then return 0 end
+ local e=tr[m]
+ local mx=e and e.mx or h.MaxHealth
+ if mx<=0 then return 0 end
+ local d=dealtOf(m)
+ if d and d>0 then return (d/mx)*100 end
+ return ((mx-h.Health)/mx)*100
+end
+
 STEP="capture"
 local CAP={}
-local CALLS={}
 local capturing=false
 local replaying=false
-local COMBAT="damage|hit|dmg|attack|slash|combat|swing|strike|skill|breath"
-local function isCombat(n) return n:lower():find(COMBAT)~=nil end
 local capCount=0
 if hookmetamethod then
  pcall(function()
   local old
   old=hookmetamethod(game,"__namecall",function(self,...)
-   local m=getnamecallmethod()
-   if typeof(self)=="Instance" then
-    if capturing and (m=="FireServer" or m=="InvokeServer" or m=="Activate") then
-     local a={...}
-     local parts={}
-     for i=1,math.min(select("#",...),5) do
-      local v=a[i]
-      local t=typeof(v)
-      if t=="Instance" then parts[i]=v.ClassName..":"..v.Name
-      elseif t=="Vector3" then parts[i]=("V3(%.0f,%.0f,%.0f)"):format(v.X,v.Y,v.Z)
-      else parts[i]=tostring(v) end
-     end
-     table.insert(CALLS,("%s %s.%s(%s)"):format(m,self:GetFullName(),self.ClassName,table.concat(parts,", ")))
-    end
-    if not replaying and (m=="FireServer" or m=="InvokeServer") and isCombat(self.Name) then
-     local a={...}
-     CAP[self]={a=a,n=select("#",...),inv=(m=="InvokeServer")}
+   if not replaying and getnamecallmethod()=="FireServer" and typeof(self)=="Instance" then
+    local n=self.Name:lower()
+    if n=="attack" or n=="swordcombat" or n=="combatevent" then
+     CAP[self]={a={...},n=select("#",...)}
      capCount=0
      for _ in pairs(CAP) do capCount+=1 end
     end
@@ -230,27 +248,8 @@ if hookmetamethod then
   end)
  end)
 end
-local function replay(target)
- local hrp=target and target:FindFirstChild("HumanoidRootPart")
- for remote,e in pairs(CAP) do
-  local args={}
-  for i=1,e.n do
-   local v=e.a[i]
-   local t=typeof(v)
-   if t=="Instance" and v:IsA("Model") and v:FindFirstChildOfClass("Humanoid") then args[i]=target
-   elseif t=="Vector3" and hrp then args[i]=hrp.Position
-   elseif t=="number" and S.Mult>1 and v>0 and v<1e5 then args[i]=v*S.Mult
-   else args[i]=v end
-  end
-  replaying=true
-  pcall(function()
-   if e.inv then remote:InvokeServer(table.unpack(args,1,e.n))
-   else remote:FireServer(table.unpack(args,1,e.n)) end
-  end)
-  replaying=false
- end
- return capCount>0
-end
+local ATTACK=RS2:FindFirstChild("Remotes") and RS2.Remotes:FindFirstChild("Attack")
+local SWORD=RS2:FindFirstChild("Events") and RS2.Events:FindFirstChild("SwordCombat")
 
 STEP="kill"
 local function kill(m)
@@ -286,20 +285,32 @@ local function atk(target)
  local gap=(S.RM and S.HitMs or S.AtkMs)/1000
  if now-lastAtk < gap then return false end
  lastAtk=now
- if S.RM and capCount>0 then replay(target) return true end
  if not T() and S.Equip then equip() end
  local t=T()
- if t then pcall(function() t:Activate() end) end
- if target and target.HumanoidRootPart then clickAt(target.HumanoidRootPart.Position)
- else
-  local r=R()
-  if r then clickAt(r.Position) end
- end
- if t then
-  for _,d in ipairs(t:GetDescendants()) do
-   if d:IsA("RemoteEvent") then pcall(function() d:FireServer() end) end
+ if capCount>0 then
+  local hrp=target and target:FindFirstChild("HumanoidRootPart")
+  for remote,e in pairs(CAP) do
+   local args={}
+   for i=1,e.n do
+    local v=e.a[i]
+    if typeof(v)=="Instance" and v:IsA("Model") then args[i]=target
+    elseif typeof(v)=="Vector3" and hrp then args[i]=hrp.Position
+    elseif typeof(v)=="number" and S.Mult>1 and v>0 and v<1e5 then args[i]=v*S.Mult
+    else args[i]=v end
+   end
+   replaying=true
+   pcall(function() remote:FireServer(table.unpack(args,1,e.n)) end)
+   replaying=false
   end
+  return true
  end
+ if ATTACK then
+  pcall(function() ATTACK:FireServer() end)
+  if t then pcall(function() ATTACK:FireServer(t) end) end
+ end
+ if SWORD then pcall(function() SWORD:FireServer(t) end) end
+ if t then pcall(function() t:Activate() end) end
+ if target and target.HumanoidRootPart then clickAt(target.HumanoidRootPart.Position) end
  return true
 end
 local function tools()
@@ -311,17 +322,142 @@ local function tools()
 end
 local tr=setmetatable({},{__mode="k"})
 local function hit(m)
- if not S.IK then return end
  local h=m:FindFirstChildOfClass("Humanoid")
  if not h or h.Health<=0 then return end
  local e=tr[m]
  if not e or h.Health>=e.mx then e={mx=h.MaxHealth,n=0,d=false} tr[m]=e end
  e.n+=1
- if e.d then return end
- if ((e.mx-h.Health)/e.mx)*100>=S.Pct or (S.HF and e.n>=S.Hits) then
+ if not S.IK or e.d then return end
+ if pctLost(m)>=S.Pct or (S.HF and e.n>=S.Hits) then
   e.d=true kill(m)
  end
 end
+
+STEP="quests"
+local function questDummies()
+ local out={}
+ local f=workspace:FindFirstChild("TalkNPC")
+ if not f then return out end
+ for _,m in ipairs(f:GetChildren()) do
+  local n=m.Name:lower()
+  if n:find("quest") and n:find("dummy") then
+   local p=m:FindFirstChildOfClass("ProximityPrompt")
+   if p and p.Enabled then
+    local num=tonumber(n:match("(%d+)")) or 0
+    local lvl=0
+    local info=m:FindFirstChild("Info")
+    if info then
+     for _,v in ipairs(info:GetChildren()) do
+      if v:IsA("ValueBase") and v.Name:lower():find("lev") then lvl=tonumber(v.Value) or 0 end
+     end
+    end
+    table.insert(out,{p=p,num=num,lvl=lvl,nm=m.Name,model=m})
+   end
+  end
+ end
+ table.sort(out,function(a,b)
+  if a.lvl~=b.lvl then return a.lvl>b.lvl end
+  return a.num>b.num
+ end)
+ return out
+end
+local function questMobs()
+ local a=LP:GetAttribute("QuestMobs")
+ if type(a)=="string" and #a>0 then return a end
+ return nil
+end
+local function interact(p)
+ local n=p.Parent
+ local pos=nil
+ for _=1,5 do
+  if not n then break end
+  if n:IsA("BasePart") then pos=n.Position break end
+  local hrp=n:FindFirstChild("HumanoidRootPart")
+  if hrp then pos=hrp.Position break end
+  n=n.Parent
+ end
+ if pos then tele(CFrame.new(pos+Vector3.new(0,3,0))) task.wait(.35) end
+ if p:IsA("ProximityPrompt") then
+  if fireproximityprompt then pcall(fireproximityprompt,p)
+  else pcall(function()
+   p:InputHoldBegin()
+   task.wait((p.HoldDuration or 0)+.15)
+   p:InputHoldEnd()
+  end) end
+ elseif p:IsA("ClickDetector") then
+  if fireclickdetector then pcall(fireclickdetector,p) end
+ end
+ task.wait(.3)
+end
+
+task.spawn(function()
+ local lastTake=0
+ while ok() do
+  if S.Quest then
+   local qm=questMobs()
+   if qm then
+    if S.F~=qm then
+     S.F=qm
+     if fb then fb.Text=qm end
+    end
+    S.Farm=true
+    if pt.Farm then pt.Farm(true) end
+    if os.clock()-lastTake>12 then
+     lastTake=os.clock()
+     local d=questDummies()[1]
+     if d then interact(d.p) end
+    end
+   else
+    local d=questDummies()[1]
+    if d then
+     interact(d.p)
+     task.wait(1)
+     local got=questMobs()
+     if got then
+      S.F=got
+      if fb then fb.Text=got end
+      nt("Quête prise → "..got)
+      S.Farm=true
+      if pt.Farm then pt.Farm(true) end
+     else
+      nt("Quête : "..d.nm.." (niv "..d.lvl..")")
+     end
+    else
+     nt("Aucun mannequin de quête")
+    end
+   end
+  end
+  if S.Dung then
+   local f=workspace:FindFirstChild("TalkNPC")
+   local p=f and f:FindFirstChild("Mugen Train Raid")
+   local pr=p and p:FindFirstChildOfClass("ProximityPrompt")
+   if pr then interact(pr) end
+  end
+  if S.Train then
+   local d=questDummies()[1]
+   if d then interact(d.p) end
+  end
+  task.wait(2.5)
+ end
+end)
+
+task.spawn(function()
+ while ok() do
+  if S.Spin or S.Claim then
+   if getconnections then
+    for _,d in ipairs(PG:GetDescendants()) do
+     if d:IsA("TextButton") and d.Visible then
+      local t=d.Text:lower()
+      if (S.Spin and (t:find("spin") or t:find("roll"))) or (S.Claim and (t:find("claim") or t:find("reward"))) then
+       pcall(function() for _,c in ipairs(getconnections(d.MouseButton1Click)) do c:Fire() end end)
+      end
+     end
+    end
+   end
+  end
+  task.wait(1.5)
+ end
+end)
 
 STEP="loops"
 task.spawn(function()
@@ -333,7 +469,7 @@ task.spawn(function()
      local e=tr[m]
      if e and not e.d and m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<=math.max(S.AR,70) then
       local h=m:FindFirstChildOfClass("Humanoid")
-      if h and h.Health>0 and ((e.mx-h.Health)/e.mx)*100>=S.Pct then e.d=true kill(m) end
+      if h and h.Health>0 and pctLost(m)>=S.Pct then e.d=true kill(m) end
      end
     end
    end
@@ -345,7 +481,20 @@ task.spawn(function()
  while ok() do
   if S.Farm then
    local m=near(S.FD)
-   if m and m.HumanoidRootPart then
+   if not m then
+    local qt=workspace:FindFirstChild("QuestTarget")
+    local r0=R()
+    if qt and r0 then
+     local best,bd=nil,math.huge
+     for _,c in ipairs(qt:GetDescendants()) do
+      if c:IsA("BasePart") then
+       local d=(c.Position-r0.Position).Magnitude
+       if d<bd then best,bd=c,d end
+      end
+     end
+     if best then tele(CFrame.new(best.Position+Vector3.new(0,4,0))) end
+    end
+   elseif m.HumanoidRootPart then
     local r=R()
     if r then
      local mp=m.HumanoidRootPart.Position
@@ -492,256 +641,6 @@ task.spawn(function()
  end
 end)
 
-STEP="prompts"
-local function ppos(p)
- local n=p.Parent
- for _=1,5 do
-  if not n then return end
-  if n:IsA("BasePart") then return n.Position end
-  local hrp=n:FindFirstChild("HumanoidRootPart")
-  if hrp then return hrp.Position end
-  n=n.Parent
- end
-end
-local function interact(p)
- local pos=ppos(p)
- if pos then tele(CFrame.new(pos+Vector3.new(0,3,0))) task.wait(.35) end
- if p:IsA("ProximityPrompt") then
-  if fireproximityprompt then pcall(fireproximityprompt,p)
-  else pcall(function()
-   p:InputHoldBegin()
-   task.wait((p.HoldDuration or 0)+.15)
-   p:InputHoldEnd()
-  end) end
- elseif p:IsA("ClickDetector") then
-  if fireclickdetector then pcall(fireclickdetector,p) end
- end
- task.wait(.3)
-end
-local function prm(w)
- local o={}
- for _,d in ipairs(workspace:GetDescendants()) do
-  if d:IsA("ProximityPrompt") and d.Enabled then
-   local t=(d.ActionText.." "..d.ObjectText):lower()
-   for _,k in ipairs(w) do
-    if t:find(k,1,true) then table.insert(o,d) break end
-   end
-  end
- end
- return o
-end
-local function questNPCs()
- local o={}
- for _,d in ipairs(workspace:GetDescendants()) do
-  if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then
-   local n=d.Name:lower()
-   if n:find("quest") or n:find("mission") or n:find("giver") or n:find("trainer") or n:find("npc") then
-    local it=nil
-    for _,c in ipairs(d:GetDescendants()) do
-     if c:IsA("ProximityPrompt") then it=c break end
-    end
-    if not it then
-     for _,c in ipairs(d:GetDescendants()) do
-      if c:IsA("ClickDetector") then it=c break end
-     end
-    end
-    if it then table.insert(o,it) end
-   end
-  end
- end
- return o
-end
-local function qlv(p)
- local n=p
- for _=1,6 do
-  n=n.Parent
-  if not n then break end
-  local lv=n:FindFirstChild("Level")
-  if lv and lv:IsA("ValueBase") then return tonumber(lv.Value) or 0 end
-  local bg=n:FindFirstChildOfClass("BillboardGui")
-  if bg then
-   for _,t in ipairs(bg:GetDescendants()) do
-    if t:IsA("TextLabel") then
-     local x=t.Text:match("[Ll]v%.?%s*(%d+)") or t.Text:match("^%s*(%d+)%s*$")
-     if x then return tonumber(x) end
-    end
-   end
-  end
- end
- return 0
-end
-local function qtg(p)
- local n=p
- for _=1,6 do
-  n=n.Parent
-  if not n then break end
-  for _,v in ipairs(n:GetDescendants()) do
-   if v:IsA("StringValue") and (v.Name:lower():find("target") or v.Name:lower():find("mob")) then return v.Value end
-   if v:IsA("TextLabel") then
-    local x=v.Text:match("[Kk]ill%s+%d+%s+([%a%s]+)") or v.Text:match("[Dd]efeat%s+%d+%s+([%a%s]+)")
-    if x then return (x:gsub("%s+$","")) end
-   end
-  end
- end
-end
-local function clickG(w)
- if not getconnections then return end
- for _,d in ipairs(PG:GetDescendants()) do
-  if d:IsA("TextButton") and d.Visible then
-   local t=d.Text:lower()
-   for _,k in ipairs(w) do
-    if t:find(k,1,true) then
-     pcall(function()
-      for _,c in ipairs(getconnections(d.MouseButton1Click)) do c:Fire() end
-     end)
-     break
-    end
-   end
-  end
- end
-end
-local function allQuestSources()
- local o=prm({"quest","accept","complete","turn","claim","reward","talk"})
- for _,x in ipairs(questNPCs()) do table.insert(o,x) end
- return o
-end
-task.spawn(function()
- while ok() do
-  if S.Quest then
-   local ps=allQuestSources()
-   local done=false
-   for _,p in ipairs(ps) do
-    local t=(p:IsA("ProximityPrompt") and (p.ActionText.." "..p.ObjectText) or p.Name):lower()
-    if t:find("complete") or t:find("turn") or t:find("claim") or t:find("reward") then interact(p) done=true break end
-   end
-   if not done then
-    local b,bl=nil,-1
-    for _,p in ipairs(ps) do
-     local lv=qlv(p)
-     if lv>bl then b,bl=p,lv end
-    end
-    if b then
-     interact(b)
-     local tg=qtg(b)
-     if tg and #tg>0 and #tg<28 then
-      S.F=tg
-      if fb then fb.Text=tg end
-      nt("Quête → "..tg)
-     else
-      nt("Quête prise · niv "..bl)
-     end
-     S.Farm=true
-     if pt.Farm then pt.Farm(true) end
-    end
-   end
-  end
-  if S.Dung then
-   local p=prm({"dungeon","enter","start","raid"})[1]
-   if p then interact(p) end
-  end
-  if S.Train then
-   local p=prm({"train","practice"})[1]
-   if p then interact(p) end
-  end
-  if S.Spin then clickG({"spin","roll"}) end
-  if S.Claim then clickG({"claim","reward","collect"}) end
-  task.wait(2.5)
- end
-end)
-
-STEP="scanreport"
-local function push(out,...)
- for i=1,select("#",...) do out[#out+1]=tostring((select(i,...))) end
-end
-local function pathOf(o)
- local okp,p=pcall(function() return o:GetFullName() end)
- return okp and p or "?"
-end
-local function buildReport()
- local out={}
- push(out,"== VENICE SCAN == v11")
- push(out,"place:",game.PlaceId,game.Name)
- push(out,"job:",game.JobId)
- local h=H()
- push(out,"character:",LP.Character and LP.Character.Name or "none")
- if h then push(out,"HP:",h.Health,"/",h.MaxHealth) end
- push(out,"tool équipé:",T() and T().Name or "aucun")
- push(out,"--- ATTRIBUTS JOUEUR ---")
- for k,v in pairs(LP:GetAttributes()) do push(out,k,"=",v) end
- local ls=LP:FindFirstChild("leaderstats")
- if ls then
-  push(out,"--- LEADERSTATS ---")
-  for _,c in ipairs(ls:GetChildren()) do push(out,c.ClassName,c.Name,"=",tostring(c.Value)) end
- end
- push(out,"--- WORKSPACE (1er niveau) ---")
- for _,c in ipairs(workspace:GetChildren()) do
-  if c:IsA("Model") or c:IsA("Folder") then push(out,c.ClassName,c.Name) end
- end
- push(out,"--- REPLICATEDSTORAGE ---")
- local n=0
- for _,d in ipairs(RS2:GetDescendants()) do
-  if n>200 then break end
-  if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("BindableEvent") or d:IsA("UnreliableRemoteEvent") then
-   n+=1 push(out,d.ClassName,pathOf(d))
-  end
- end
- push(out,"remotes trouvées:",n)
- push(out,"--- TOOLS ---")
- for _,t in ipairs(tools()) do
-  push(out,"TOOL",pathOf(t))
-  for _,c in ipairs(t:GetDescendants()) do
-   if c:IsA("RemoteEvent") or c:IsA("RemoteFunction") then push(out,"  ",c.ClassName,c.Name) end
-  end
- end
- push(out,"--- PROMPTS ---")
- local pn=0
- for _,d in ipairs(workspace:GetDescendants()) do
-  if pn>80 then break end
-  if d:IsA("ProximityPrompt") then
-   pn+=1
-   push(out,pathOf(d),"| O:",d.ObjectText,"| A:",d.ActionText,"| en:",tostring(d.Enabled),"| dist:",d.MaxActivationDistance)
-  end
- end
- push(out,"prompts:",pn)
- push(out,"--- CLICKDETECTORS ---")
- local cn=0
- for _,d in ipairs(workspace:GetDescendants()) do
-  if cn>40 then break end
-  if d:IsA("ClickDetector") then cn+=1 push(out,pathOf(d)) end
- end
- push(out,"clickdetectors:",cn)
- push(out,"--- NPC / MOBS ---")
- local mn=0
- for _,m in ipairs(MC) do
-  if mn>60 then break end
-  mn+=1
-  local mh=m:FindFirstChildOfClass("Humanoid")
-  local kids={}
-  for _,c in ipairs(m:GetChildren()) do kids[#kids+1]=c.ClassName..":"..c.Name end
-  push(out,m.Name,"| HP:",mh and mh.MaxHealth or "?","| parent:",tostring(m.Parent and m.Parent.Name),"|",table.concat(kids,","))
- end
- push(out,"mobs:",#MC)
- push(out,"--- PLAYERGUI ---")
- for _,c in ipairs(PG:GetChildren()) do
-  push(out,c.ClassName,c.Name)
-  for _,d in ipairs(c:GetDescendants()) do
-   if (d:IsA("StringValue") or d:IsA("NumberValue")) then push(out,"  VAL",d.Name,"=",tostring(d.Value)) end
-   if d:IsA("TextLabel") and (d.Text:lower():find("quest") or d.Text:lower():find("kill") or d.Text:lower():find("objectif")) then
-    push(out,"  TXT",d.Text)
-   end
-  end
- end
- return table.concat(out,"\n")
-end
-local function deliver(txt,label)
- LAST=txt
- if setclipboard then pcall(setclipboard,txt) end
- if writefile then pcall(writefile,"vl2_scan.txt",txt) end
- warn("["..label.."]\n"..txt)
- nt(label.." — copié")
- if API.repOut then API.repOut.Text=txt:sub(1,3000) end
-end
-
 STEP="serverhop"
 local function hop()
  pcall(function()
@@ -757,8 +656,58 @@ local function hop()
  end)
 end
 
+STEP="report"
+local function push(o,...)
+ for i=1,select("#",...) do o[#o+1]=tostring((select(i,...))) end
+end
+local function pathOf(o)
+ local o2,p=pcall(function() return o:GetFullName() end)
+ return o2 and p or "?"
+end
+local function buildReport()
+ local o={}
+ push(o,"== VENICE SCAN v12 ==")
+ push(o,"tool:",T() and T().Name or "aucun")
+ push(o,"QuestMobs:",tostring(LP:GetAttribute("QuestMobs")))
+ local qt=workspace:FindFirstChild("QuestTarget")
+ if qt then
+  push(o,"--- QUESTTARGET ---")
+  for _,c in ipairs(qt:GetDescendants()) do
+   if c:IsA("BasePart") then push(o,pathOf(c)) end
+  end
+ end
+ push(o,"--- DAMAGESHARE (proche) ---")
+ local m=near(1500)
+ if m then
+  local ds=m:FindFirstChild("DamageShare")
+  push(o,"mob:",m.Name)
+  if ds then
+   for _,c in ipairs(ds:GetChildren()) do push(o,c.ClassName,c.Name,"=",tostring(c.Value)) end
+  else push(o,"pas de DamageShare") end
+ end
+ push(o,"--- MANNEQUINS DE QUETE ---")
+ for _,d in ipairs(questDummies()) do
+  push(o,d.nm,"| niv:",d.lvl,"| num:",d.num)
+  local info=d.model:FindFirstChild("Info")
+  if info then
+   for _,c in ipairs(info:GetChildren()) do push(o,"  INFO",c.ClassName,c.Name,"=",tostring(c.Value)) end
+  end
+ end
+ push(o,"--- MOBS ---")
+ for i=1,math.min(#MC,40) do push(o,MC[i].Name,"|",pathOf(MC[i])) end
+ return table.concat(o,"\n")
+end
+local function deliver(txt,label)
+ LAST=txt
+ if setclipboard then pcall(setclipboard,txt) end
+ if writefile then pcall(writefile,"vl2_scan.txt",txt) end
+ warn("["..label.."]\n"..txt)
+ nt(label.." copié")
+ if API.repOut then API.repOut.Text=txt:sub(1,3000) end
+end
+
 STEP="config"
-local CF="vl2_v11.json"
+local CF="vl2_v12.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -838,7 +787,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v11"
+sub.Text="RightShift = masquer · v12"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -1113,9 +1062,7 @@ task.spawn(function()
   local w=T()
   local wp=w and w.Name or "aucune"
   if m then
-   local h=m:FindFirstChildOfClass("Humanoid")
-   local hp=h and math.floor((h.Health/h.MaxHealth)*100) or 0
-   stat.Text=("cible %s · PV %d%% · %s · remotes %d"):format(m.Name,hp,wp,capCount)
+   stat.Text=("cible %s · dégâts %.0f%% · %s · remotes %d"):format(m.Name,pctLost(m),wp,capCount)
   else
    stat.Text="cible : - · arme "..wp.." · remotes "..capCount
   end
@@ -1129,8 +1076,7 @@ tog(c1,"Auto équiper une arme","Equip")
 tog(c1,"Caméra sur la cible","Cam")
 tog(c1,"Auto Skill","Skill")
 tog(c1,"Kill Aura","Aura")
-sec(c1,"REMOTES DE DÉGÂTS")
-tog(c1,"Attaque par remote","RM")
+sec(c1,"REMOTES")
 sld(c1,"Intervalle remote (ms)","HitMs",20,600)
 sld(c1,"Multiplicateur de dégâts","Mult",1,100)
 btn(c1,"Vider la capture",function()
@@ -1193,10 +1139,13 @@ STEP="ui:quest"
 local c3=tab("Quêtes")
 sec(c3,"QUÊTES")
 tog(c3,"Auto Best Quest","Quest")
-btn(c3,"Prendre la plus haute",function() API.best() end)
-btn(c3,"Diagnostic des sources",function() API.diag() end)
+btn(c3,"Prendre la meilleure quête",function() API.best() end)
+btn(c3,"Lire l'attribut QuestMobs",function()
+ nt("QuestMobs = "..tostring(LP:GetAttribute("QuestMobs")))
+end)
+btn(c3,"Diagnostic",function() API.diag() end)
 local diagOut=new("TextLabel",c3)
-diagOut.Size=UDim2.new(1,0,0,140)
+diagOut.Size=UDim2.new(1,0,0,150)
 diagOut.BackgroundColor3=Color3.fromRGB(18,18,24)
 diagOut.BorderSizePixel=0
 diagOut.Font=Enum.Font.Code
@@ -1212,17 +1161,6 @@ STEP="ui:scan"
 local c9=tab("Scan")
 sec(c9,"RAPPORT")
 btn(c9,"Scan complet",function() deliver(buildReport(),"SCAN") end)
-btn(c9,"Capturer les remotes 10s",function()
- for i=#CALLS,1,-1 do CALLS[i]=nil end
- capturing=true
- nt("Capture en cours, frappe un mob")
- task.delay(10,function()
-  capturing=false
-  local t=table.concat(CALLS,"\n")
-  if #CALLS==0 then t="(aucun appel capturé)" end
-  deliver("== APPELS CAPTURÉS ==\n"..t,"CAPTURE")
- end)
-end)
 btn(c9,"Recopier le dernier rapport",function()
  if LAST=="" then nt("Aucun rapport") return end
  if setclipboard then pcall(setclipboard,LAST) end
@@ -1244,12 +1182,10 @@ repOut.Text="rapport : -"
 STEP="ui:dungeon"
 local c4=tab("Donjon")
 sec(c4,"DONJON")
-tog(c4,"Auto Donjon","Dung")
+tog(c4,"Auto Donjon (Mugen Train)","Dung")
 tog(c4,"Auto Entraînement","Train")
 tog(c4,"Auto Spin","Spin")
 tog(c4,"Auto Claim","Claim")
-btn(c4,"Entrer dans le donjon",function() API.dungeon() end)
-btn(c4,"Aller à un entraîneur",function() API.trainer() end)
 
 STEP="ui:player"
 local c5=tab("Joueur")
@@ -1266,7 +1202,7 @@ tog(c5,"ESP mobs","ESPm")
 tog(c5,"ESP joueurs","ESPp")
 
 STEP="ui:tp"
-local BOSS={"rengoku","gyutaro","tokito","muichiro","shinobu","obanai","rui","tanjiro","yahaba","gyokko","hantengu","akaza","daki","kokushibo","douma","muzan","zenitsu","nezuko","kanao","inosuke","sanemi","giyu","mitsuri","yoriichi"}
+local BOSS={"rengoku","gyutaro","tokito","muichiro","shinobu","obanai","rui","tanjiro","yahaba","gyokko","hantengu","akaza","daki","kokushibo","douma","muzan","zenitsu","nezuko","kanao","inosuke","sanemi","tomioka","mitsuri","yoriichi"}
 local TRAIN={"water trainer","flame trainer","thunder trainer","mist trainer","sound trainer","serpent trainer","stone trainer","wind trainer","insect trainer","love trainer","moon trainer","trainer"}
 local c6=tab("Téléports")
 sec(c6,"BOSS")
@@ -1367,43 +1303,34 @@ end
 API.dmg=function()
  local m=near(500)
  if not m then return end
- local h=m:FindFirstChildOfClass("Humanoid")
- if not h then return end
- local e=tr[m]
- if not e then e={mx=h.MaxHealth,n=0,d=false} tr[m]=e end
- nt(("PV perdus %.1f%% · coups %d · seuil %d%%"):format(((e.mx-h.Health)/e.mx)*100,e.n,S.Pct))
+ local d=dealtOf(m)
+ nt(("Dégâts lus : %s · %s"):format(m.Name,d and tostring(d) or "pas de DamageShare"))
 end
 API.diag=function()
  local out=API.diagOut
  if not out then return end
- local lines={}
- lines[#lines+1]="prompts totaux : "..#prm({""})
- local q=allQuestSources()
- lines[#lines+1]="sources de quête : "..#q
- for i=1,math.min(#q,8) do
-  local p=q[i]
-  if p:IsA("ProximityPrompt") then
-   lines[#lines+1]="P \""..p.ObjectText.."\" / \""..p.ActionText.."\""
-  else
-   lines[#lines+1]="C "..p.Name.." dans "..tostring(p.Parent and p.Parent.Name)
-  end
+ local l={}
+ l[#l+1]="QuestMobs = "..tostring(LP:GetAttribute("QuestMobs"))
+ local d=questDummies()
+ l[#l+1]="mannequins: "..#d
+ for i=1,math.min(#d,5) do l[#l+1]=d[i].nm.." niv "..d[i].lvl end
+ local m=near(1000)
+ if m then
+  l[#l+1]="mob proche: "..m.Name
+  l[#l+1]="DamageShare: "..tostring(m:FindFirstChild("DamageShare")~=nil)
+  local ds=m:FindFirstChild("DamageShare")
+  if ds then for _,c in ipairs(ds:GetChildren()) do l[#l+1]="  "..c.Name.."="..tostring(c.Value) end end
  end
- out.Text=table.concat(lines,"\n")
+ out.Text=table.concat(l,"\n")
  warn("[VENICE DIAG]\n"..out.Text)
 end
 API.best=function()
- local ps=allQuestSources()
- local b,bl=nil,-1
- for _,p in ipairs(ps) do local lv=qlv(p) if lv>bl then b,bl=p,lv end end
- if b then interact(b) nt("Quête niv."..bl) else nt("Aucune quête") end
-end
-API.dungeon=function()
- local p=prm({"dungeon","enter","start","raid"})[1]
- if p then interact(p) nt("Donjon") else nt("Aucun donjon") end
-end
-API.trainer=function()
- local m=near(4000)
- if m then tele(CFrame.new(m.HumanoidRootPart.Position+Vector3.new(0,3,0))) end
+ local d=questDummies()[1]
+ if not d then nt("Aucun mannequin") return end
+ interact(d.p)
+ task.wait(1)
+ local got=questMobs()
+ nt("Quête: "..d.nm.." | cible: "..tostring(got))
 end
 API.tpName=function(kw)
  local m=find(kw)
@@ -1436,6 +1363,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v11 chargé — RightShift pour masquer")
+nt("Venice v12 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
