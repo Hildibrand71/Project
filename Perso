@@ -1,7 +1,7 @@
 -- LocalScript autonome, à placer dans StarterPlayerScripts.
 -- Chaque chemin est une liste de noms depuis sa racine. {} désactive un chemin.
 local config = {
-	profileLabel = "Weak Legacy 2 • GUI v8.2",
+	profileLabel = "Weak Legacy 2 • GUI v8.3",
 	toolKey = Enum.KeyCode.F4,
 	hideKey = Enum.KeyCode.F5,
 	toggle = Enum.KeyCode.F6,
@@ -108,7 +108,6 @@ local tiers = {
 	{1300, "Yahaba", 1, 39000, 185000},
 	{1400, "Awakened Kaigaku", 1, 40000, 190000},
 }
-local manualLevel
 local levelBox, guide
 
 -- Valider une fois les délais et identifiants avant de créer l’interface.
@@ -128,7 +127,7 @@ local Players = game:GetService("Players")
 local Input = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
-local logTag = "[WL2 Suivi GUI v8.2]"
+local logTag = "[WL2 Suivi GUI v8.3]"
 if not player then
 	warn(logTag, "LocalPlayer absent. Placer ce LocalScript dans StarterPlayerScripts.")
 	return
@@ -138,9 +137,20 @@ if not playerGui then
 	warn(logTag, "En attente de PlayerGui depuis 10 secondes.")
 	playerGui = player:WaitForChild("PlayerGui")
 end
-if playerGui:FindFirstChild("CombatQuestTracker") then
-	warn(logTag, "CombatQuestTracker est déjà présent. Vérifier la version affichée.")
-	return
+-- Only retire an earlier copy identifiable as this tracker.
+local previous = playerGui:FindFirstChild("CombatQuestTracker")
+if previous then
+	local owned = previous:IsA("ScreenGui") and previous:GetAttribute("WL2Tracker") == true
+	if previous:IsA("ScreenGui") and not owned then
+		for _, child in previous:GetDescendants() do
+			if child:IsA("TextButton") and child.Text:find("Weak Legacy 2", 1, true) then
+				owned = true
+				break
+			end
+		end
+	end
+	if not owned then warn(logTag, "An unidentified GUI uses this name.") return end
+	previous:Destroy()
 end
 
 local function resolve(root, path)
@@ -178,6 +188,7 @@ end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "CombatQuestTracker"
+gui:SetAttribute("WL2Tracker", true)
 gui.DisplayOrder = 20
 gui.ResetOnSpawn = false
 gui.Parent = playerGui
@@ -284,10 +295,8 @@ local function createPanel()
 	body.ScrollBarThickness = 4
 	body.ScrollingDirection = Enum.ScrollingDirection.Y
 	body.Parent = panel
-	levelBox = row(body, "TextBox", 0, 32)
-	levelBox.PlaceholderText = "Enter your level and press Enter"
-	levelBox.ClearTextOnFocus = false
-	levelBox.Text = manualLevel and tostring(manualLevel) or ""
+	levelBox = row(body, "TextLabel", 0, 32)
+	levelBox.Text = "Reading player level…"
 	guide = row(body, "TextLabel", 38, 68)
 	status = row(body, "TextLabel", 112, 82)
 	scan = row(body, "TextButton", 202, 34)
@@ -317,6 +326,61 @@ local function clearMarker()
 	if marker then marker:Destroy() end
 	marker = nil
 end
+local function positiveLevel(value)
+	if type(value) ~= "string" and type(value) ~= "number" then return nil end
+	local n = tonumber(value)
+	if n and n >= 1 and n < math.huge and n == math.floor(n) then return n end
+	return nil
+end
+
+local function levelFromText(text)
+	local clean = string.lower(text):match("^%s*(.-)%s*$")
+	for _, prefix in {"level", "lvl", "lv", "niveau"} do
+		local digits = clean:match("^" .. prefix .. "[%.:%s]*(%d+)$")
+		if digits then return positiveLevel(digits) end
+	end
+	return nil
+end
+
+local function hudValue(obj)
+	if not obj:IsA("TextLabel") or obj:IsDescendantOf(gui) then return nil end
+	local parent = obj
+	while parent and parent ~= playerGui do
+		if parent:IsA("GuiObject") and not parent.Visible then return nil end
+		if parent:IsA("ScreenGui") and not parent.Enabled then return nil end
+		parent = parent.Parent
+	end
+	if parent ~= playerGui then return nil end
+	local name = string.lower(obj.Name)
+	if name == "level" or name == "playerlevel" or name == "levellabel" then
+		return positiveLevel(obj.ContentText) or levelFromText(obj.ContentText)
+	end
+	return levelFromText(obj.ContentText)
+end
+
+local nextRead, cachedLevel, cachedSource = 0, nil, ""
+local function readLevel()
+	if os.clock() >= nextRead then
+		nextRead = os.clock() + 1
+		cachedLevel = positiveLevel(stat("level"))
+		cachedSource = "player stats"
+		if not cachedLevel then
+			cachedSource = "HUD"
+			for _, label in playerGui:GetDescendants() do
+				local n = hudValue(label)
+				if n then
+					if cachedLevel and cachedLevel ~= n then
+						cachedLevel, cachedSource = nil, "Conflicting level labels in HUD"
+						break
+					end
+					cachedLevel = n
+				end
+			end
+		end
+	end
+	return cachedLevel, cachedSource
+end
+
 local function refresh()
 	if not status or not guide or not result then return end
 	local character = player.Character
@@ -324,13 +388,13 @@ local function refresh()
 	local tool = character and character:FindFirstChildOfClass("Tool")
 	local label = resolve(playerGui, config.questLabel)
 	local quest = if label and label:IsA("TextLabel") and label.Text ~= "" then label.Text else stat("quest")
+	local level, source = readLevel()
 	local health = if humanoid then string.format("%d/%d", math.ceil(humanoid.Health), math.ceil(humanoid.MaxHealth)) else "—"
 	status.Text = string.format("Level %s   •   XP %s   •   %s ¥\nWeapon: %s   •   HP: %s\nQuest: %s\nTarget: %s",
-		tostring(manualLevel or stat("level") or "—"), tostring(stat("xp") or "—"), tostring(stat("yen") or "—"),
+		tostring(level or "—"), tostring(stat("xp") or "—"), tostring(stat("yen") or "—"),
 		tostring(if tool then tool.Name else stat("weapon") or "—"), health, tostring(quest or "—"),
 		tostring(if stat("ready") == true then "Return to quest giver" else stat("target") or "—"))
-	local reported = stat("level")
-	local level = manualLevel or (if type(reported) == "number" or type(reported) == "string" then tonumber(reported) else nil)
+	levelBox.Text = if level then "Player level: " .. level .. "  ·  " .. source else (if source == "HUD" then "Waiting for player level…" else source)
 	if level then
 		local index = #tiers
 		while index > 1 and tiers[index][1] > level do index -= 1 end
@@ -338,7 +402,7 @@ local function refresh()
 		local nextText = if following then "Next unlock: " .. following[1] else "Final listed quest"
 		guide.Text = string.format("Level %d • %d × %s\n%d ¥ • %d XP\n%s",tier[1],tier[3],tier[2],tier[4],tier[5],nextText)
 	else
-		guide.Text = "Enter your level above to see your quest tier."
+		guide.Text = "The quest will appear when your character level is available."
 	end
 	if marker and (not marker.Adornee or not marker.Adornee:IsDescendantOf(workspace)) then
 		clearMarker()
@@ -782,15 +846,6 @@ local function toggleActive()
 	listen(session, panel.Destroying, function()
 		panel = nil
 		stop()
-	end)
-	listen(session, levelBox.FocusLost, function()
-		local text = levelBox.Text
-		local value = tonumber(text)
-		if text == "" then manualLevel = nil
-		elseif value and value >= 1 and value < math.huge and value == math.floor(value) then manualLevel = value
-		else levelBox.PlaceholderText = "Enter a positive whole number" end
-		levelBox.Text = manualLevel and tostring(manualLevel) or ""
-		refresh()
 	end)
 	listen(session, toolButton.InputBegan, function(pointer)
 		if pointer.UserInputType == Enum.UserInputType.MouseButton1 or pointer.UserInputType == Enum.UserInputType.Touch then useTool(pointer) end
