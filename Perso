@@ -1,17 +1,49 @@
 --=============================================================
---  WEAK LEGACY 2  |  VENICE HUB  v3
+--  WEAK LEGACY 2  |  VENICE HUB  v3.1
 --  RightShift : masquer / rouvrir l'interface
 --=============================================================
-if getgenv().VL2_VENICE then pcall(function() getgenv().VL2_VENICE:Destroy() end) end
-
-local Players, UserInput, TweenService, RunService, HttpService =
+local Players, UserInput, TweenService, RunService, HttpService, VirtualUser =
     game:GetService("Players"), game:GetService("UserInputService"),
     game:GetService("TweenService"), game:GetService("RunService"),
-    game:GetService("HttpService")
+    game:GetService("HttpService"), game:GetService("VirtualUser")
 
 local LP = Players.LocalPlayer
-local ACCENT = Color3.fromRGB(78, 168, 255)
+local PG = LP:WaitForChild("PlayerGui")
 
+-- coupe l'ancienne instance si elle existe
+if getgenv().VL2_VENICE then pcall(function() getgenv().VL2_VENICE:Destroy() end) end
+
+local GEN = (getgenv().VL2_GEN or 0) + 1
+getgenv().VL2_GEN = GEN
+local function alive() return getgenv().VL2_GEN == GEN end
+
+local function fatal(msg)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.fromOffset(420, 90)
+    l.Position = UDim2.new(0.5, -210, 0.5, -45)
+    l.BackgroundColor3 = Color3.fromRGB(30,12,12)
+    l.BorderSizePixel = 0
+    l.Font = Enum.Font.Code
+    l.TextSize = 11
+    l.TextWrapped = true
+    l.TextColor3 = Color3.fromRGB(255,150,150)
+    l.Text = "VENICE — erreur de chargement :\n" .. tostring(msg)
+    l.ZIndex = 99
+    l.Parent = PG
+    Instance.new("UICorner", l).CornerRadius = UDim.new(0,10)
+    task.delay(25, function() l:Destroy() end)
+end
+
+local ok, err = xpcall(function()
+
+-- >>> la ScreenGui est créée AVANT toute boucle <<<
+local sg = Instance.new("ScreenGui")
+sg.Name = "VL2_VENICE"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true
+sg.DisplayOrder = 999
+sg.Parent = PG
+getgenv().VL2_VENICE = sg
+
+local ACCENT = Color3.fromRGB(78, 168, 255)
 local State = {
     AutoFarm=false, AutoAttack=false, AutoSkill=false, KillAura=false, BringMobs=false,
     InstantKill=false, HitFallback=true, ESP=false, ESPPlayers=false,
@@ -21,8 +53,6 @@ local State = {
     IKPct=10, IKDepth=900, IKHits=8, FarmOffset=5, FarmHeight=2,
 }
 
----------------------------------------------------------------
--- UTILS
 ---------------------------------------------------------------
 local function notify(t)
     local n = Instance.new("TextLabel")
@@ -36,7 +66,7 @@ local function notify(t)
     n.TextColor3 = Color3.fromRGB(235,235,240)
     n.Text = t
     n.ZIndex = 60
-    n.Parent = LP:WaitForChild("PlayerGui")
+    n.Parent = PG
     Instance.new("UICorner", n).CornerRadius = UDim.new(0,8)
     task.delay(2.4, function()
         TweenService:Create(n, TweenInfo.new(0.35), {BackgroundTransparency=1, TextTransparency=1}):Play()
@@ -48,25 +78,20 @@ local function root()
     local c = LP.Character
     return c and c:FindFirstChild("HumanoidRootPart")
 end
-
 local function hum()
     local c = LP.Character
     return c and c:FindFirstChildOfClass("Humanoid")
 end
-
 local function tool()
     local c = LP.Character
     return c and c:FindFirstChildOfClass("Tool")
 end
 
--- verrou de position (RenderStepped)
 local pin, pinUntil = nil, 0
-local function pinTo(pos)
-    pin, pinUntil = pos, os.clock() + 0.3
-end
+local function pinTo(pos) pin, pinUntil = pos, os.clock() + 0.3 end
 
 RunService.RenderStepped:Connect(function()
-    if not pin or os.clock() > pinUntil then return end
+    if not alive() or not pin or os.clock() > pinUntil then return end
     local r = root(); if not r then return end
     r.AssemblyLinearVelocity = Vector3.zero
     r.CFrame = CFrame.new(pin)
@@ -78,10 +103,7 @@ local function teleport(pos)
 end
 
 ---------------------------------------------------------------
--- SCAN MOBS (cache, profondeur limitée)
----------------------------------------------------------------
 local mobCache = {}
-
 local function refreshMobs()
     local out = {}
     local function scan(node, depth)
@@ -106,7 +128,7 @@ local function refreshMobs()
 end
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do refreshMobs(); task.wait(1.2) end
+    while alive() do refreshMobs(); task.wait(1.2) end
 end)
 
 local function getMobs(includeVoid)
@@ -114,8 +136,7 @@ local function getMobs(includeVoid)
     for _, m in ipairs(mobCache) do
         local hrp = m:FindFirstChild("HumanoidRootPart")
         if hrp then
-            local inVoid = hrp.Position.Y < -60
-            if includeVoid or not inVoid then
+            if includeVoid or hrp.Position.Y >= -60 then
                 if State.Filter == "" or m.Name:lower():find(State.Filter:lower(), 1, true) then
                     table.insert(out, m)
                 end
@@ -136,8 +157,6 @@ local function nearestMob(max)
 end
 
 ---------------------------------------------------------------
--- ATTAQUE (multi-fallback)
----------------------------------------------------------------
 local function attack()
     local t = tool()
     if not t then return false end
@@ -152,16 +171,12 @@ end
 local function allTools()
     local out = {}
     local c = LP.Character
-    if c then
-        for _, d in ipairs(c:GetChildren()) do if d:IsA("Tool") then table.insert(out, d) end end
-    end
+    if c then for _, d in ipairs(c:GetChildren()) do if d:IsA("Tool") then table.insert(out, d) end end end
     local bp = LP:FindFirstChild("Backpack")
     if bp then for _, d in ipairs(bp:GetChildren()) do if d:IsA("Tool") then table.insert(out, d) end end end
     return out
 end
 
----------------------------------------------------------------
--- INSTANT KILL
 ---------------------------------------------------------------
 local track = setmetatable({}, {__mode = "k"})
 
@@ -195,7 +210,7 @@ local function registerHit(m)
 end
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do
+    while alive() do
         if State.InstantKill then
             local r = root()
             if r then
@@ -205,8 +220,9 @@ task.spawn(function()
                     and (m.HumanoidRootPart.Position - r.Position).Magnitude <= math.max(State.AuraRange, 70) then
                         local h = m:FindFirstChildOfClass("Humanoid")
                         if h and h.Health > 0 then
-                            local lost = ((e.max - h.Health) / e.max) * 100
-                            if lost >= State.IKPct then e.done = true; underMap(m) end
+                            if ((e.max - h.Health) / e.max) * 100 >= State.IKPct then
+                                e.done = true; underMap(m)
+                            end
                         end
                     end
                 end
@@ -217,10 +233,8 @@ task.spawn(function()
 end)
 
 ---------------------------------------------------------------
--- BOUCLES COMBAT
----------------------------------------------------------------
 task.spawn(function()
-    while getgenv().VL2_VENICE do
+    while alive() do
         if State.AutoFarm then
             local m = nearestMob(State.FarmDist)
             if m and m.HumanoidRootPart then
@@ -240,14 +254,16 @@ end)
 
 task.spawn(function()
     local idx = 0
-    while getgenv().VL2_VENICE do
+    while alive() do
         if State.AutoSkill then
             local list = allTools()
             if #list > 0 then
                 idx = (idx % #list) + 1
                 local t = list[idx]
                 local h = hum()
-                if t and h and t.Parent == LP:FindFirstChild("Backpack") then pcall(function() h:EquipTool(t) end) end
+                if t and h and t.Parent == LP:FindFirstChild("Backpack") then
+                    pcall(function() h:EquipTool(t) end)
+                end
                 task.wait(0.12)
                 if t then
                     pcall(function() t:Activate() end)
@@ -262,7 +278,7 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do
+    while alive() do
         if State.KillAura then
             local r = root()
             if r then
@@ -278,7 +294,7 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do
+    while alive() do
         if State.BringMobs then
             local r = root()
             if r then
@@ -297,7 +313,7 @@ task.spawn(function()
 end)
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do
+    while alive() do
         local h = hum()
         if h then
             if h.WalkSpeed ~= State.WalkSpeed then h.WalkSpeed = State.WalkSpeed end
@@ -326,11 +342,14 @@ UserInput.JumpRequest:Connect(function()
     end
 end)
 
----------------------------------------------------------------
--- ESP
+LP.CharacterAdded:Connect(function(c)
+    c:WaitForChild("HumanoidRootPart", 10)
+    local h = c:FindFirstChildOfClass("Humanoid")
+    if h then h.WalkSpeed = State.WalkSpeed; h.JumpPower = State.JumpPower end
+end)
+
 ---------------------------------------------------------------
 local hl = {}
-
 local function espTick()
     if State.ESP then
         for _, m in ipairs(getMobs(true)) do
@@ -356,25 +375,17 @@ local function espTick()
             end
         end
     end
-    for m, x in pairs(hl) do
-        if not m.Parent then x:Destroy(); hl[m] = nil end
-    end
+    for m, x in pairs(hl) do if not m.Parent then x:Destroy(); hl[m] = nil end end
 end
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do
-        if State.ESP or State.ESPPlayers then
-            espTick()
-        else
-            for m, x in pairs(hl) do x:Destroy(); hl[m] = nil end
-            task.wait(0.6)
-        end
+    while alive() do
+        if State.ESP or State.ESPPlayers then espTick()
+        else for m, x in pairs(hl) do x:Destroy(); hl[m] = nil end; task.wait(0.6) end
         task.wait(0.45)
     end
 end)
 
----------------------------------------------------------------
--- PROMPTS (quêtes / donjons / entraînement)
 ---------------------------------------------------------------
 local function promptPos(p)
     local node = p.Parent
@@ -455,7 +466,7 @@ local function questTarget(p)
 end
 
 task.spawn(function()
-    while getgenv().VL2_VENICE do
+    while alive() do
         if State.AutoQuest then
             local ps = promptsMatching({"quest","accept","complete","turn","claim","reward"})
             local done = false
@@ -487,21 +498,17 @@ task.spawn(function()
             end
         end
         if State.AutoDungeon then
-            for _, p in ipairs(promptsMatching({"dungeon","enter","start","raid"})) do
-                firePrompt(p); break
-            end
+            local p = promptsMatching({"dungeon","enter","start","raid"})[1]
+            if p then firePrompt(p) end
         end
         if State.AutoTrain then
-            for _, p in ipairs(promptsMatching({"train","practice"})) do
-                firePrompt(p); break
-            end
+            local p = promptsMatching({"train","practice"})[1]
+            if p then firePrompt(p) end
         end
         task.wait(2.5)
     end
 end)
 
----------------------------------------------------------------
--- SERVER HOP
 ---------------------------------------------------------------
 local function serverHop()
     pcall(function()
@@ -509,7 +516,7 @@ local function serverHop()
         local data = HttpService:JSONDecode(res)
         for _, s in ipairs(data.data or {}) do
             if s.id ~= game.JobId and s.playing < s.maxPlayers - 1 then
-                notify("Hop vers un serveur (" .. s.playing .. " joueurs)")
+                notify("Hop (" .. s.playing .. " joueurs)")
                 game:GetService("TeleportService"):TeleportToPlaceInstance(game.PlaceId, s.id, LP)
                 return
             end
@@ -519,18 +526,16 @@ local function serverHop()
 end
 
 ---------------------------------------------------------------
--- CONFIG
----------------------------------------------------------------
 local CFG = "vl2_venice_v3.json"
 local function save()
     if not writefile then return end
-    local ok, enc = pcall(function() return HttpService:JSONEncode(State) end)
-    if ok then pcall(writefile, CFG, enc) end
+    local ok2, enc = pcall(function() return HttpService:JSONEncode(State) end)
+    if ok2 then pcall(writefile, CFG, enc) end
 end
 local function load()
     if not readfile or not isfile or not isfile(CFG) then return end
-    local ok, d = pcall(function() return HttpService:JSONDecode(readfile(CFG)) end)
-    if ok and type(d) == "table" then
+    local ok2, d = pcall(function() return HttpService:JSONDecode(readfile(CFG)) end)
+    if ok2 and type(d) == "table" then
         for k, v in pairs(d) do if State[k] ~= nil then State[k] = v end end
     end
 end
@@ -539,12 +544,6 @@ load()
 ---------------------------------------------------------------
 -- INTERFACE
 ---------------------------------------------------------------
-local sg = Instance.new("ScreenGui")
-sg.Name = "VL2_VENICE"; sg.ResetOnSpawn = false; sg.IgnoreGuiInset = true
-sg.DisplayOrder = 999
-sg.Parent = LP:WaitForChild("PlayerGui")
-getgenv().VL2_VENICE = sg
-
 local painters = {}
 local filterBox
 
@@ -559,7 +558,6 @@ Instance.new("UICorner", main).CornerRadius = UDim.new(0,14)
 local st = Instance.new("UIStroke", main)
 st.Color = Color3.fromRGB(48,48,62); st.Thickness = 1
 
--- barre du haut
 local bar = Instance.new("Frame")
 bar.Size = UDim2.new(1,0,0,44)
 bar.BackgroundColor3 = Color3.fromRGB(18,18,24)
@@ -604,8 +602,32 @@ sub.Font = Enum.Font.Gotham
 sub.TextSize = 10
 sub.TextXAlignment = Enum.TextXAlignment.Left
 sub.TextColor3 = Color3.fromRGB(120,120,138)
-sub.Text = "RightShift pour masquer  ·  v3"
+sub.Text = "RightShift pour masquer  ·  v3.1"
 sub.Parent = bar
+
+local fab = Instance.new("TextButton")
+fab.Size = UDim2.fromOffset(44,44)
+fab.Position = UDim2.new(1,-60,0.5,0)
+fab.BackgroundColor3 = Color3.fromRGB(18,18,24)
+fab.Text = "V"
+fab.Font = Enum.Font.GothamBold
+fab.TextSize = 18
+fab.TextColor3 = ACCENT
+fab.BorderSizePixel = 0
+fab.Visible = false
+fab.Parent = sg
+Instance.new("UICorner", fab).CornerRadius = UDim.new(1,0)
+local fst = Instance.new("UIStroke", fab)
+fst.Color = Color3.fromRGB(48,48,62)
+
+local function hideUI()
+    main.Visible = false
+    fab.Visible = true
+end
+local function showUI()
+    main.Visible = true
+    fab.Visible = false
+end
 
 local close = Instance.new("TextButton")
 close.Size = UDim2.fromOffset(28,28)
@@ -618,7 +640,8 @@ close.TextColor3 = Color3.fromRGB(190,190,205)
 close.Text = "×"
 close.Parent = bar
 Instance.new("UICorner", close).CornerRadius = UDim.new(0,7)
-close.MouseButton1Click:Connect(function() main.Visible = false end)
+close.MouseButton1Click:Connect(hideUI)
+fab.MouseButton1Click:Connect(showUI)
 
 do
     local drag, s, o
@@ -637,7 +660,6 @@ do
     end)
 end
 
--- sidebar
 local side = Instance.new("Frame")
 side.Size = UDim2.new(0,138,1,-44)
 side.Position = UDim2.fromOffset(0,44)
@@ -651,12 +673,9 @@ sideLay.SortOrder = Enum.SortOrder.LayoutOrder
 sideLay.Parent = side
 
 local pad = Instance.new("UIPadding")
-pad.PaddingTop = UDim.new(0,10)
-pad.PaddingLeft = UDim.new(0,10)
-pad.PaddingRight = UDim.new(0,10)
+pad.PaddingTop = UDim.new(0,10); pad.PaddingLeft = UDim.new(0,10); pad.PaddingRight = UDim.new(0,10)
 pad.Parent = side
 
--- contenu
 local content = Instance.new("Frame")
 content.Size = UDim2.new(1,-138,1,-44)
 content.Position = UDim2.fromOffset(138,44)
@@ -690,10 +709,10 @@ local function newTab(name)
     sc.CanvasSize = UDim2.new(0,0,0,0)
     sc.Visible = false
     sc.Parent = content
-    local p = Instance.new("UIPadding")
-    p.PaddingLeft = UDim.new(0,12); p.PaddingRight = UDim.new(0,12)
-    p.PaddingTop = UDim.new(0,12); p.PaddingBottom = UDim.new(0,12)
-    p.Parent = sc
+    local p2 = Instance.new("UIPadding")
+    p2.PaddingLeft = UDim.new(0,12); p2.PaddingRight = UDim.new(0,12)
+    p2.PaddingTop = UDim.new(0,12); p2.PaddingBottom = UDim.new(0,12)
+    p2.Parent = sc
     local l = Instance.new("UIListLayout")
     l.Padding = UDim.new(0,5)
     l.SortOrder = Enum.SortOrder.LayoutOrder
@@ -712,7 +731,7 @@ local function newTab(name)
 
     tabs[name] = {btn = b, sc = sc}
     b.MouseButton1Click:Connect(select)
-    return sc, select
+    return sc
 end
 
 local function section(parent, txt)
@@ -793,9 +812,7 @@ local function toggle(parent, name, key)
         end
     end
     painters[key] = paint
-    btn.MouseButton1Click:Connect(function()
-        State[key] = not State[key]; paint(true); save()
-    end)
+    btn.MouseButton1Click:Connect(function() State[key] = not State[key]; paint(true); save() end)
     paint(false)
 end
 
@@ -845,29 +862,29 @@ local function slider(parent, name, key, mn, mx)
     lbl.Text = ("%s  ·  %d"):format(name, State[key])
     lbl.Parent = f
 
-    local track = Instance.new("Frame")
-    track.Size = UDim2.new(1,-24,0,5)
-    track.Position = UDim2.fromOffset(12,29)
-    track.BackgroundColor3 = Color3.fromRGB(40,40,50)
-    track.BorderSizePixel = 0
-    track.Parent = f
-    Instance.new("UICorner", track).CornerRadius = UDim.new(1,0)
+    local trk = Instance.new("Frame")
+    trk.Size = UDim2.new(1,-24,0,5)
+    trk.Position = UDim2.fromOffset(12,29)
+    trk.BackgroundColor3 = Color3.fromRGB(40,40,50)
+    trk.BorderSizePixel = 0
+    trk.Parent = f
+    Instance.new("UICorner", trk).CornerRadius = UDim.new(1,0)
 
     local fill = Instance.new("Frame")
     fill.Size = UDim2.fromScale((State[key]-mn)/(mx-mn), 1)
     fill.BackgroundColor3 = ACCENT
     fill.BorderSizePixel = 0
-    fill.Parent = track
+    fill.Parent = trk
     Instance.new("UICorner", fill).CornerRadius = UDim.new(1,0)
 
     local function set(x)
-        local a = math.clamp((x - track.AbsolutePosition.X) / track.AbsoluteSize.X, 0, 1)
+        local a = math.clamp((x - trk.AbsolutePosition.X) / trk.AbsoluteSize.X, 0, 1)
         State[key] = math.floor(mn + a*(mx-mn) + 0.5)
         fill.Size = UDim2.fromScale(a,1)
         lbl.Text = ("%s  ·  %d"):format(name, State[key])
     end
     local drag = false
-    track.InputBegan:Connect(function(i)
+    trk.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             drag = true; set(i.Position.X)
         end
@@ -908,8 +925,6 @@ local function textbox(parent, name, key)
 end
 
 ---------------------------------------------------------------
--- ONGLETS
----------------------------------------------------------------
 local tCombat = newTab("Combat")
 section(tCombat, "AUTOMATISATION")
 toggle(tCombat, "Auto Farm", "AutoFarm")
@@ -943,7 +958,7 @@ toggle(tIK, "Fallback par nombre de coups", "HitFallback")
 slider(tIK, "Coups avant kill", "IKHits", 1, 40)
 section(tIK, "RÉGLAGES")
 slider(tIK, "Profondeur du TP", "IKDepth", 100, 3000)
-button(tIK, "Téléporter le mob le plus proche sous la map", function()
+button(tIK, "Envoyer le mob le plus proche sous la map", function()
     local m = nearestMob(500)
     if m then underMap(m); notify("Envoyé sous la map") else notify("Aucun mob") end
 end)
@@ -971,9 +986,8 @@ button(tQuest, "Prendre la quête la plus haute", function()
     if best then firePrompt(best); notify("Quête prise (niv. " .. bl .. ")")
     else notify("Aucune quête détectée") end
 end)
-button(tQuest, "Lister les prompts autour de moi", function()
-    local n = #promptsMatching({"quest","accept","complete","turn","claim","reward"})
-    notify(n .. " prompt(s) de quête détecté(s)")
+button(tQuest, "Compter les prompts de quête", function()
+    notify(#promptsMatching({"quest","accept","complete","turn","claim","reward"}) .. " prompt(s) détecté(s)")
 end)
 
 local tDonjon = newTab("Donjon")
@@ -983,15 +997,6 @@ toggle(tDonjon, "Auto Entraînement", "AutoTrain")
 button(tDonjon, "Entrer dans le donjon", function()
     local p = promptsMatching({"dungeon","enter","start","raid"})[1]
     if p then firePrompt(p); notify("Donjon lancé") else notify("Aucun prompt de donjon") end
-end)
-button(tDonjon, "Aller au dernier mob tué", function()
-    local r = root(); if not r then return end
-    local best, bd = nil, math.huge
-    for _, m in ipairs(getMobs(false)) do
-        local d = (m.HumanoidRootPart.Position - r.Position).Magnitude
-        if d < bd then best, bd = m, d end
-    end
-    if best then teleport(best.HumanoidRootPart.Position + Vector3.new(0,3,0)) end
 end)
 
 local tJoueur = newTab("Joueur")
@@ -1006,14 +1011,11 @@ toggle(tJoueur, "ESP mobs", "ESP")
 toggle(tJoueur, "ESP joueurs", "ESPPlayers")
 
 local tTp = newTab("Téléports")
-local tTpList
 local function rebuildTp()
-    if not tTpList then return end
-    for _, c in ipairs(tTpList:GetChildren()) do
+    for _, c in ipairs(tTp:GetChildren()) do
         if c:IsA("Frame") then c:Destroy() end
     end
-    local r = root()
-    if not r then return end
+    local r = root(); if not r then return end
     local seen, n = {}, 0
     for _, m in ipairs(getMobs(false)) do
         if n >= 25 then break end
@@ -1023,7 +1025,89 @@ local function rebuildTp()
             seen[m.Name] = true; n += 1
             local nm, pos = m.Name, m.HumanoidRootPart.Position
             local isBoss = nm:lower():find("boss") or (h and h.MaxHealth >= 5000)
-            button(tTpList, (isBoss and "★ " or "") .. nm .. ("  (%d)"):format(d), function()
+            button(tTp, (isBoss and "★ " or "") .. nm .. ("  (%d)"):format(d), function()
                 teleport(pos + Vector3.new(0,3,0)); notify("TP : " .. nm)
             end)
         end
+    end
+    if n == 0 then notify("Aucun mob à proximité") end
+end
+section(tTp, "MOBS & BOSS DÉTECTÉS")
+button(tTp, "Rafraîchir la liste", rebuildTp)
+button(tTp, "TP au mob le plus proche", function()
+    local m = nearestMob(3000)
+    if m then teleport(m.HumanoidRootPart.Position + Vector3.new(0,3,0)) end
+end)
+button(tTp, "TP au boss le plus proche", function()
+    local r = root(); if not r then return end
+    local best, bd = nil, math.huge
+    for _, m in ipairs(getMobs(false)) do
+        local h = m:FindFirstChildOfClass("Humanoid")
+        if h and (m.Name:lower():find("boss") or h.MaxHealth >= 5000) then
+            local d = (m.HumanoidRootPart.Position - r.Position).Magnitude
+            if d < bd then best, bd = m, d end
+        end
+    end
+    if best then teleport(best.HumanoidRootPart.Position + Vector3.new(0,3,0)); notify("TP boss")
+    else notify("Aucun boss") end
+end)
+
+local tCfg = newTab("Réglages")
+section(tCfg, "SESSION")
+button(tCfg, "Rejoindre le serveur", function()
+    game:GetService("TeleportService"):Teleport(game.PlaceId, LP)
+end)
+button(tCfg, "Changer de serveur", serverHop)
+button(tCfg, "Reset vitesse / saut", function()
+    State.WalkSpeed = 32; State.JumpPower = 60; save(); notify("Reset fait")
+end)
+button(tCfg, "Tout désactiver", function()
+    for k, v in pairs(State) do
+        if type(v) == "boolean" then State[k] = false end
+    end
+    for _, p in pairs(painters) do p(false) end
+    save(); notify("Tout désactivé")
+end)
+section(tCfg, "HUB")
+button(tCfg, "Masquer (RightShift)", hideUI)
+button(tCfg, "Unload", function()
+    save()
+    getgenv().VL2_GEN = -1
+    sg:Destroy()
+    getgenv().VL2_VENICE = nil
+end)
+section(tCfg, "RACCOURCIS")
+local kbind = Instance.new("TextLabel")
+kbind.Size = UDim2.new(1,0,0,58)
+kbind.BackgroundColor3 = Color3.fromRGB(22,22,28)
+kbind.BorderSizePixel = 0
+kbind.Font = Enum.Font.Gotham
+kbind.TextSize = 11
+kbind.TextColor3 = Color3.fromRGB(150,150,168)
+kbind.TextXAlignment = Enum.TextXAlignment.Left
+kbind.Text = "  RightShift — afficher / masquer\n  Position et réglages sauvegardés\n  automatiquement."
+kbind.LayoutOrder = nextOrder()
+kbind.Parent = tCfg
+Instance.new("UICorner", kbind).CornerRadius = UDim.new(0,7)
+
+UserInput.InputBegan:Connect(function(i, busy)
+    if busy or not alive() then return end
+    if i.KeyCode == Enum.KeyCode.RightShift then
+        if main.Visible then hideUI() else showUI() end
+    end
+end)
+
+tabs["Combat"].btn.BackgroundColor3 = Color3.fromRGB(30,42,60)
+tabs["Combat"].btn.TextColor3 = ACCENT
+tabs["Combat"].sc.Visible = true
+
+notify("Venice Hub v3.1 — RightShift pour masquer")
+
+end, function(e)
+    return tostring(e) .. "\n" .. debug.traceback()
+end)
+
+if not ok then
+    warn("[VENICE] " .. err)
+    fatal(err)
+end
