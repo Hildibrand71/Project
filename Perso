@@ -1,4 +1,4 @@
---[[ WEAK LEGACY 2 — HUB v19
+--[[ WEAK LEGACY 2 — HUB v20
      Potassium / Delta / Xeno / Solara / Fluxus
      RightShift : masquer   |   onglet Diag : auto-test ]]
 
@@ -13,11 +13,14 @@ local PG      = PLR:WaitForChild("PlayerGui")
 
 local ALIVE = true
 local CFG = {
-    farm=false, farmRadius=400, farmRate=12,
+    farm=false, farmRadius=400, questOnly=true, extras=true,
     offMode="derriere", offDist=4, offY=0,
+    atkRate=0.07, burst=2,
     killPct=10, killY=-450, reTp=0.15, killTimeout=30, killDead=10, killDrift=30,
     aura=false, auraRadius=28,
     autoQuest=false, verbose=false,
+    autoEquip=true, autoSwap=false, swapDelay=4,
+    autoSkills=false, skillRate=1.2,
     speed=16, fly=false, flySpeed=60, noclip=true,
     esp=false,
 }
@@ -26,6 +29,7 @@ local LOCK, TRACK, KILLING, CACHE = nil, {}, {}, {}
 local ATK, ATK_ARGS, WATCH = {}, nil, {}
 local QTAKE, QQUIT, QTAKE_ARGS, QQUIT_ARGS
 local QUEST_BUSY = false
+local SKILL_KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
 
 local function new(cls, parent, props)
     local o = Instance.new(cls)
@@ -42,7 +46,6 @@ local function hp() local c = chr() return c and c:FindFirstChildOfClass("Humano
 local function node(m) return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart end
 local function isPlr(m) return Players:GetPlayerFromCharacter(m) ~= nil end
 
--- remotes ---------------------------------------------------------
 for _, fn in ipairs({ "Remotes", "Events" }) do
     local f = RS:FindFirstChild(fn)
     if f then
@@ -57,7 +60,6 @@ for _, fn in ipairs({ "Remotes", "Events" }) do
     end
 end
 
--- capture ---------------------------------------------------------
 pcall(function()
     local mt = getrawmetatable(game)
     local old = mt.__namecall
@@ -108,9 +110,8 @@ local function buildUI()
     new("TextLabel", top, {
         Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 13, TextColor3 = Color3.fromRGB(90, 170, 255),
-        Text = "  WEAK LEGACY 2  •  v19", TextXAlignment = Enum.TextXAlignment.Left,
+        Text = "  WEAK LEGACY 2  •  v20", TextXAlignment = Enum.TextXAlignment.Left,
     })
-
     local stop = new("TextButton", top, {
         Size = UDim2.fromOffset(52, 24), Position = UDim2.new(1, -108, 0, 5),
         BackgroundColor3 = Color3.fromRGB(120, 40, 40), BorderSizePixel = 0,
@@ -122,7 +123,6 @@ local function buildUI()
         LOCK = nil; KILLING = {}
         log("tout arrêté")
     end)
-
     local close = new("TextButton", top, {
         Size = UDim2.fromOffset(34, 34), Position = UDim2.new(1, -36, 0, 0),
         BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 16,
@@ -158,7 +158,7 @@ local function buildUI()
     end
     local function show(name) for k, p in next, pages do p.Visible = (k == name) end end
 
-    for i, t in ipairs({ "Farm", "Kill", "Quête", "Move", "Visuel", "Diag" }) do
+    for i, t in ipairs({ "Farm", "Arme", "Kill", "Quête", "Move", "Diag" }) do
         local b = new("TextButton", side, {
             Size = UDim2.new(1, -8, 0, 30), Position = UDim2.new(0, 4, 0, 6 + (i - 1) * 34),
             BackgroundColor3 = Color3.fromRGB(20, 30, 44), BorderSizePixel = 0,
@@ -168,7 +168,7 @@ local function buildUI()
         b.MouseButton1Click:Connect(function() show(t) end)
     end
 
-    local function toggle(parent, label, cb)
+    local function toggle(parent, label, cb, def)
         local row = new("Frame", parent, { Size = UDim2.new(1, 0, 0, 28), BackgroundTransparency = 1 })
         new("TextLabel", row, {
             Size = UDim2.new(1, -46, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
@@ -182,13 +182,16 @@ local function buildUI()
         })
         new("UICorner", btn, { CornerRadius = UDim.new(0, 5) })
         local on = false
-        btn.MouseButton1Click:Connect(function()
-            on = not on
+        local function paint()
             btn.Text = on and "ON" or "OFF"
             btn.BackgroundColor3 = on and Color3.fromRGB(30, 110, 200) or Color3.fromRGB(40, 52, 68)
             btn.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 165, 185)
-            pcall(cb, on)
+        end
+        btn.MouseButton1Click:Connect(function()
+            on = not on; paint(); pcall(cb, on)
         end)
+        if def then on = true; paint(); task.defer(function() pcall(cb, true) end) end
+        return btn
     end
 
     local function slider(parent, label, min, max, def, cb)
@@ -232,6 +235,8 @@ local function buildUI()
     -- FARM
     local pf = page("Farm")
     toggle(pf, "Auto farm", function(v) CFG.farm = v end)
+    toggle(pf, "Cibler la quête", function(v) CFG.questOnly = v end, true)
+    toggle(pf, "Mobs libres en plus", function(v) CFG.extras = v end, true)
     slider(pf, "Rayon", 50, 2000, CFG.farmRadius, function(v) CFG.farmRadius = v end)
     new("TextLabel", pf, {
         Size = UDim2.new(1, 0, 0, 16), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
@@ -248,6 +253,7 @@ local function buildUI()
             TextColor3 = Color3.fromRGB(170, 190, 215), Text = m,
         })
         new("UICorner", b, { CornerRadius = UDim.new(0, 5) })
+        if m == CFG.offMode then b.BackgroundColor3 = Color3.fromRGB(30, 110, 200) end
         b.MouseButton1Click:Connect(function()
             CFG.offMode = m
             for _, o in next, mrow:GetChildren() do
@@ -259,6 +265,35 @@ local function buildUI()
     end
     slider(pf, "distance", 2, 20, CFG.offDist, function(v) CFG.offDist = v end)
     slider(pf, "hauteur", -15, 25, CFG.offY, function(v) CFG.offY = v end)
+    slider(pf, "Cadence attaque (ms)", 30, 250, 70, function(v) CFG.atkRate = v / 1000 end)
+    slider(pf, "Coups par cycle", 1, 5, CFG.burst, function(v) CFG.burst = v end)
+
+    -- ARME
+    local pa = page("Arme")
+    toggle(pa, "Auto équiper", function(v) CFG.autoEquip = v end, true)
+    toggle(pa, "Auto swap (2 armes)", function(v) CFG.autoSwap = v end)
+    slider(pa, "Intervalle swap (s)", 1, 15, CFG.swapDelay, function(v) CFG.swapDelay = v end)
+    toggle(pa, "Auto skills (1-4)", function(v) CFG.autoSkills = v end)
+    slider(pa, "Intervalle skills (ms)", 300, 3000, 1200, function(v) CFG.skillRate = v / 1000 end)
+    local wlbl = new("TextLabel", pa, {
+        Size = UDim2.new(1, 0, 0, 60), BackgroundTransparency = 1, Font = Enum.Font.Code,
+        TextSize = 10, TextColor3 = Color3.fromRGB(150, 175, 200), TextWrapped = true,
+        Text = "armes :", TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
+    })
+    task.spawn(function()
+        while ALIVE do
+            task.wait(1.5)
+            pcall(function()
+                local w = weapons()
+                local names = {}
+                for i, t in ipairs(w) do
+                    if i > 4 then break end
+                    names[#names + 1] = (t.Parent == chr() and "★ " or "  ") .. t.Name
+                end
+                wlbl.Text = "armes :\n" .. (#names > 0 and table.concat(names, "\n") or "aucune")
+            end)
+        end
+    end)
 
     -- KILL
     local pk = page("Kill")
@@ -278,8 +313,13 @@ local function buildUI()
         TextSize = 11, TextColor3 = Color3.fromRGB(140, 160, 185), Text = "niveau : —",
         TextXAlignment = Enum.TextXAlignment.Left,
     })
+    local qlbl = new("TextLabel", pq, {
+        Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
+        TextSize = 11, TextColor3 = Color3.fromRGB(140, 160, 185), Text = "quête : —",
+        TextXAlignment = Enum.TextXAlignment.Left,
+    })
     new("TextLabel", pq, {
-        Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 60), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
         TextSize = 10, TextColor3 = Color3.fromRGB(110, 130, 155), TextWrapped = true,
         Text = "Prends une quête à la main une fois : la signature de l'appel est mémorisée et l'auto quête l'utilise.",
         TextXAlignment = Enum.TextXAlignment.Left,
@@ -287,7 +327,11 @@ local function buildUI()
     task.spawn(function()
         while ALIVE do
             task.wait(2)
-            pcall(function() lvl.Text = "niveau : " .. tostring(levelOf()) end)
+            pcall(function()
+                lvl.Text = "niveau : " .. tostring(levelOf())
+                local n = #questMobs()
+                qlbl.Text = "mobs de quête : " .. n
+            end)
         end
     end)
 
@@ -296,12 +340,9 @@ local function buildUI()
     slider(pm, "WalkSpeed", 16, 250, CFG.speed, function(v) CFG.speed = v end)
     toggle(pm, "Fly", function(v) CFG.fly = v end)
     slider(pm, "Vitesse fly", 20, 300, CFG.flySpeed, function(v) CFG.flySpeed = v end)
-    toggle(pm, "Noclip", function(v) CFG.noclip = v end)
-
-    -- VISUEL
-    local pv = page("Visuel")
-    toggle(pv, "ESP mobs", function(v) CFG.esp = v end)
-    toggle(pv, "Logs console", function(v) CFG.verbose = v end)
+    toggle(pm, "Noclip", function(v) CFG.noclip = v end, true)
+    toggle(pm, "ESP mobs", function(v) CFG.esp = v end)
+    toggle(pm, "Logs console", function(v) CFG.verbose = v end)
 
     -- DIAG
     local pd = page("Diag")
@@ -398,7 +439,6 @@ local function tpTo(dest)
     return true
 end
 
--- attend que la position se stabilise (anti-rollback avant interaction)
 local function settle(dest, maxTries)
     for _ = 1, (maxTries or 8) do
         Run.RenderStepped:Wait()
@@ -483,8 +523,91 @@ local function attack(mob)
     end
 end
 
+local function burstAttack(mob)
+    for _ = 1, math.max(1, CFG.burst) do
+        pcall(attack, mob)
+    end
+end
+
 -- =================================================================
--- 4. DÉGÂTS / KILL LISSÉ
+-- 4. ARMES
+-- =================================================================
+local PRIORITY = { "zenitsu", "sun", "moon", "flame", "water", "thunder", "sword", "katana", "blade", "saber", "spear", "axe", "scythe", "staff" }
+
+local function score(name)
+    local low = name:lower()
+    for i, p in ipairs(PRIORITY) do
+        if low:find(p) then return 100 - i end
+    end
+    return 0
+end
+
+function weapons()
+    local out = {}
+    local bp = PLR:FindFirstChild("Backpack")
+    local c = chr()
+    if bp then
+        for _, t in next, bp:GetChildren() do
+            if t:IsA("Tool") then out[#out + 1] = t end
+        end
+    end
+    if c then
+        for _, t in next, c:GetChildren() do
+            if t:IsA("Tool") then out[#out + 1] = t end
+        end
+    end
+    table.sort(out, function(a, b)
+        local sa, sb = score(a.Name), score(b.Name)
+        if sa ~= sb then return sa > sb end
+        return a.Name < b.Name
+    end)
+    return out
+end
+
+local function equip(t)
+    local h = hp()
+    if not h or not t or not t.Parent then return end
+    pcall(function() h:EquipTool(t) end)
+end
+
+local swapIdx = 1
+local lastSwap, lastSkill = 0, 0
+
+task.spawn(function()
+    while ALIVE do
+        task.wait(0.4)
+        local c = chr()
+        if not c then continue end
+        local held = c:FindFirstChildOfClass("Tool")
+        local list = weapons()
+
+        if CFG.autoSwap and #list >= 2 then
+            if os.clock() - lastSwap > CFG.swapDelay then
+                lastSwap = os.clock()
+                swapIdx = swapIdx % 2 + 1
+                equip(list[swapIdx])
+                vlog("swap -> " .. list[swapIdx].Name)
+            end
+        elseif CFG.autoEquip and not held and #list > 0 then
+            equip(list[1])
+        end
+
+        if CFG.autoSkills and held then
+            if os.clock() - lastSkill > CFG.skillRate then
+                lastSkill = os.clock()
+                for _, k in ipairs(SKILL_KEYS) do
+                    pcall(function()
+                        VIM:SendKeyEvent(true, k, false, game)
+                        VIM:SendKeyEvent(false, k, false, game)
+                    end)
+                end
+            end
+        end
+    end
+end)
+
+-- =================================================================
+-- 5. DÉGÂTS / KILL
 -- =================================================================
 local function pct(mob, h)
     local t = TRACK[mob]
@@ -510,72 +633,119 @@ local function killMob(mob, h)
                     n.AssemblyLinearVelocity = Vector3.zero
                     n.CFrame = CFrame.new(Vector3.new(anchor.X, CFG.killY, anchor.Z), n.CFrame.LookVector)
                     fixes += 1
-                    vlog("re-TP " .. mob.Name .. " (y=" .. math.floor(dy) .. " d=" .. math.floor(drift) .. ")")
                 end
             end
             if os.clock() - last > 0.2 then
                 last = os.clock()
-                pcall(attack, mob)
+                pcall(burstAttack, mob)
             end
             task.wait(CFG.reTp)
         end
-        vlog("kill fini " .. tostring(mob and mob.Name) .. " en " .. string.format("%.1f", os.clock() - t0) .. "s, " .. fixes .. " corrections")
+        vlog("kill fini " .. tostring(mob and mob.Name) .. " en " .. string.format("%.1f", os.clock() - t0) .. "s, " .. fixes .. " corr.")
         KILLING[mob] = nil
         TRACK[mob] = nil
     end)
 end
 
 -- =================================================================
--- 5. CACHE + FARM AVEC PLACEMENT
+-- 6. CIBLES
 -- =================================================================
+function questMobs()
+    local out = {}
+    local qt = WS:FindFirstChild("QuestTarget")
+    if qt then
+        for _, m in next, qt:GetChildren() do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            local n = node(m)
+            if h and n and h.Health > 0 then out[#out + 1] = m end
+        end
+    end
+    local names = PLR:GetAttribute("QuestMobs")
+    if typeof(names) == "string" and names ~= "" then
+        for part in names:gmatch("[^,]+") do
+            local clean = part:gsub("^%s+", ""):gsub("%s+$", "")
+            local ctn = WS:FindFirstChild("CharactersAndNPCs")
+            local m = ctn and ctn:FindFirstChild(clean)
+            if m and not table.find(out, m) then
+                local h = m:FindFirstChildOfClass("Humanoid")
+                if h and h.Health > 0 then out[#out + 1] = m end
+            end
+        end
+    end
+    return out
+end
+
 local function refresh()
     local out = {}
     local hrp = root()
     if not hrp then CACHE = out return end
     local o = hrp.Position
-    local ctn = WS:FindFirstChild("CharactersAndNPCs")
-    if ctn then
-        for _, m in next, ctn:GetChildren() do
-            if not isPlr(m) then
-                local h = m:FindFirstChildOfClass("Humanoid")
-                local n = node(m)
-                if h and n and h.Health > 0 then
-                    local d = (n.Position - o).Magnitude
-                    if d <= CFG.farmRadius then out[#out + 1] = { m = m, h = h, n = n, d = d } end
+    local seen = {}
+
+    if CFG.questOnly then
+        for _, m in ipairs(questMobs()) do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            local n = node(m)
+            if h and n and not seen[m] then
+                seen[m] = true
+                out[#out + 1] = { m = m, h = h, n = n, d = (n.Position - o).Magnitude }
+            end
+        end
+    end
+
+    if (not CFG.questOnly) or CFG.extras then
+        local ctn = WS:FindFirstChild("CharactersAndNPCs")
+        if ctn then
+            for _, m in next, ctn:GetChildren() do
+                if not isPlr(m) and not seen[m] then
+                    local h = m:FindFirstChildOfClass("Humanoid")
+                    local n = node(m)
+                    if h and n and h.Health > 0 then
+                        local d = (n.Position - o).Magnitude
+                        if d <= CFG.farmRadius then
+                            seen[m] = true
+                            out[#out + 1] = { m = m, h = h, n = n, d = d, free = true }
+                        end
+                    end
                 end
             end
         end
     end
-    table.sort(out, function(a, b) return a.d < b.d end)
+
+    table.sort(out, function(a, b)
+        if a.free ~= b.free then return (not a.free) end
+        return a.d < b.d
+    end)
     CACHE = out
 end
 
 local function standPos(n)
     local p = n.Position
     local cf = n.CFrame
-    local dir
     local mode = CFG.offMode
+    local dir
     if mode == "derriere" then dir = -cf.LookVector
     elseif mode == "devant" then dir = cf.LookVector
     elseif mode == "gauche" then dir = -cf.RightVector
     elseif mode == "droite" then dir = cf.RightVector
     elseif mode == "dessus" then dir = Vector3.yAxis
     else dir = -Vector3.yAxis end
+    if mode == "dessus" then return p + Vector3.new(0, CFG.offDist + CFG.offY, 0) end
+    if mode == "dessous" then return p - Vector3.new(0, CFG.offDist - CFG.offY, 0) end
     local flat = Vector3.new(dir.X, 0, dir.Z)
-    if flat.Magnitude < 0.1 then
-        if mode == "dessus" then return p + Vector3.new(0, CFG.offDist + CFG.offY, 0) end
-        if mode == "dessous" then return p - Vector3.new(0, CFG.offDist - CFG.offY, 0) end
-        flat = Vector3.new(0, 0, 1)
-    end
+    if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, 1) end
     return p + flat.Unit * CFG.offDist + Vector3.new(0, CFG.offY, 0)
 end
 
+-- =================================================================
+-- 7. BOUCLE FARM
+-- =================================================================
 task.spawn(function()
     local nextR = 0
     while ALIVE do
-        task.wait(1 / CFG.farmRate)
+        task.wait(CFG.atkRate)
         if not CFG.farm then continue end
-        if os.clock() >= nextR then nextR = os.clock() + 0.6; pcall(refresh) end
+        if os.clock() >= nextR then nextR = os.clock() + 0.5; pcall(refresh) end
         local hrp = root()
         if not hrp then continue end
         local pick
@@ -590,13 +760,13 @@ task.spawn(function()
             LOCK = stand
         end
         faceAt(pick.n.Position)
-        pcall(attack, pick.m)
+        burstAttack(pick.m)
         if pct(pick.m, pick.h) >= CFG.killPct then killMob(pick.m, pick.h) end
     end
 end)
 
 -- =================================================================
--- 6. AURA
+-- 8. AURA
 -- =================================================================
 task.spawn(function()
     while ALIVE do
@@ -612,7 +782,7 @@ task.spawn(function()
 end)
 
 -- =================================================================
--- 7. ESP
+-- 9. ESP
 -- =================================================================
 local espF = Instance.new("Folder")
 espF.Name = "VL2_ESP"
@@ -644,7 +814,7 @@ task.spawn(function()
 end)
 
 -- =================================================================
--- 8. QUÊTES
+-- 10. QUÊTES
 -- =================================================================
 local BR = {1,10,25,40,55,70,90,110,130,150,180,210,250,290,330,380,430,480,530,590,
             650,710,770,830,900,970,1040,1110,1180,1260,1340,1420,1500,1580,1660,1740,1820,1900,1950,2000}
@@ -671,15 +841,7 @@ local function qActive()
     return (t and #t:GetChildren() > 0) and true or false
 end
 
-local function qAlive()
-    local t = WS:FindFirstChild("QuestTarget")
-    if not t then return false end
-    for _, m in next, t:GetChildren() do
-        local h = m:FindFirstChildOfClass("Humanoid")
-        if h and h.Health > 0 then return true end
-    end
-    return false
-end
+local function qAlive() return #questMobs() > 0 end
 
 local function qList()
     local out = {}
@@ -697,6 +859,7 @@ local function qList()
 end
 
 local function qTake(npc, idx, pos)
+    if not QTAKE then return false end
     local forms = {}
     if QTAKE_ARGS then
         local a = {}
@@ -734,9 +897,7 @@ task.spawn(function()
         if qActive() then
             if qAlive() then continue end
             QUEST_BUSY = true
-            if QQUIT then
-                pcall(function() QQUIT:FireServer(table.unpack(QQUIT_ARGS or {})) end)
-            end
+            if QQUIT then pcall(function() QQUIT:FireServer(table.unpack(QQUIT_ARGS or {})) end) end
             task.wait(0.6)
             QUEST_BUSY = false
             continue
@@ -760,7 +921,7 @@ task.spawn(function()
                 faceAt(n.Position)
                 interact(best.m)
                 task.wait(0.3)
-                local done = QTAKE and qTake(best.m, best.i, n.Position)
+                local done = qTake(best.m, best.i, n.Position)
                 vlog("quête " .. best.m.Name .. " -> " .. tostring(done))
             end
         else
@@ -772,7 +933,7 @@ task.spawn(function()
 end)
 
 -- =================================================================
--- 9. DIAG
+-- 11. DIAG
 -- =================================================================
 function selfTest(out)
     local L = {}
@@ -780,14 +941,14 @@ function selfTest(out)
     add("ScreenGui", GUI ~= nil)
     add("personnage", chr() ~= nil)
     add("container mobs", WS:FindFirstChild("CharactersAndNPCs") ~= nil)
-    add("container NPC", WS:FindFirstChild("TalkNPC") ~= nil)
+    add("QuestTarget", WS:FindFirstChild("QuestTarget") ~= nil)
     add("Remote Attack", next(ATK) ~= nil)
     add("QuestTake", QTAKE ~= nil)
-    add("QuestQuit", QQUIT ~= nil)
     add("args QuestTake capturés", QTAKE_ARGS ~= nil)
-    add("NPC de quête trouvés : " .. #qList(), #qList() > 0)
+    add("NPC de quête : " .. #qList(), #qList() > 0)
+    add("mobs de quête : " .. #questMobs(), true)
+    add("armes : " .. #weapons(), #weapons() > 0)
     add("niveau lu : " .. tostring(levelOf()), true)
-    add("quête active : " .. tostring(qActive()), true)
     pcall(refresh)
     add("cache : " .. #CACHE, true)
     if out then pcall(function() out.Text = table.concat(L, "\n") end) end
@@ -799,11 +960,7 @@ function listNPC(out)
     local ctn = WS:FindFirstChild("TalkNPC")
     if ctn then
         for _, m in next, ctn:GetChildren() do
-            L[#L + 1] = "  " .. m.Name .. " [" .. m.ClassName .. "]"
-            for _, d in next, m:GetDescendants() do
-                if d:IsA("ProximityPrompt") then L[#L + 1] = "     prompt: " .. d.ActionText end
-                if d:IsA("ClickDetector") then L[#L + 1] = "     clickdetector" end
-            end
+            L[#L + 1] = "  " .. m.Name
         end
     else
         L[#L + 1] = "  absent"
@@ -818,4 +975,4 @@ UIS.InputBegan:Connect(function(i, g)
     if i.KeyCode == Enum.KeyCode.RightShift and GUI then GUI.Enabled = not GUI.Enabled end
 end)
 
-log("hub v19 prêt")
+log("hub v20 prêt")
