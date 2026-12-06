@@ -41,7 +41,7 @@ local config = {
 	resumeMargin = 2, -- Après un arrêt, reprendre au-delà de 10 studs.
 	rootName = "HumanoidRootPart",
 	tickSeconds = 0.1,
-	radius = 100, -- studs
+	radius = 400, -- studs ; les zones de quête dépassent souvent 100
 
 	-- Ordre de priorité décroissant ; délais en secondes.
 	actions = {
@@ -49,23 +49,26 @@ local config = {
 		{id = "Follow", delay = 0.1},
 	},
 
-	-- [À REMPLIR POUR LE JEU] Remplacer ces chemins par ceux du jeu cible si différents :
-	cooldownRemote = {"SkillUsed"}, -- depuis ReplicatedStorage ; {} désactive l'écoute
-	manualRemote = {"PrototypeAttack"},
-	autoRemote = {"ToggleAutoCombat"}, -- depuis ReplicatedStorage ; {} désactive l'écoute
-	world = { enemies = {"Mobs"}, givers = {"QuestNPCs"} },
-	questLabel = {}, -- depuis PlayerGui, vers un TextLabel facultatif
+	-- Weak Legacy 2 : les mobs sont des enfants directs de Workspace.CharactersAndNPCs.
+	-- Le coup est ReplicatedStorage.Remotes.Attack:FireServer("M1", nomDeL'arme, false).
+	-- Pas de remote d'auto-combat ni de cooldown : {} laisse ces boutons inactifs.
+	cooldownRemote = {},
+	manualRemote = {"Remotes", "Attack"},
+	autoRemote = {},
+	world = { enemies = {"CharactersAndNPCs"}, givers = {} },
+	questLabel = {}, -- le texte vient de PlayerGui.QuestBar, lu dans questHudText
 	stats = {
-		level = {attribute = "Level", display = {"Level", "Niveau", "Lvl"}},
-		xp = {attribute = "XP", display = {"XP", "EXP"}},
-		yen = {path = {"leaderstats", "Yen"}, display = {"Yen", "Yens"}},
+		level = {attribute = "Level", path = {"Data", "Level"}, display = {"Level", "Niveau", "Lvl"}},
+		xp = {attribute = "XP", path = {"Data", "XP"}, display = {"XP", "EXP"}},
+		yen = {attribute = "Yen", path = {"leaderstats", "Yen"}, display = {"Yen", "Yens"}},
 		weapon = {attribute = "Weapon"},
 		quest = {attribute = "ActiveQuestId"},
 		target = {attribute = "QuestTarget"},
 		ready = {attribute = "QuestReady"},
 	},
-	enemyId = "QuestMobId",
-	giverId = "QuestId",
+	-- Les démons sont identifiés par leur nom (Weak Demon, Tanjiro, …), pas par un attribut.
+	enemyId = nil,
+	giverId = nil,
 }
 
 -- Source : https://www.weak-legacy-2.wiki/guide/weak-legacy-2-all-quests
@@ -172,12 +175,15 @@ local function stat(key)
 	end
 	local obj = resolve(player, spec.path)
 	if not obj and spec.display then
-		local board = player:FindFirstChild("leaderstats")
-		if board then
-			for _, name in ipairs(spec.display) do
-				obj = board:FindFirstChild(name)
-				if obj then break end
+		for _, folderName in {"leaderstats", "Data"} do
+			local board = player:FindFirstChild(folderName)
+			if board then
+				for _, name in ipairs(spec.display) do
+					obj = board:FindFirstChild(name, true)
+					if obj then break end
+				end
 			end
+			if obj then break end
 		end
 	end
 	if obj and (obj:IsA("IntValue") or obj:IsA("NumberValue") or obj:IsA("StringValue") or obj:IsA("BoolValue")) then
@@ -381,30 +387,58 @@ local function readLevel()
 	return cachedLevel, cachedSource
 end
 
+local function tierForLevel(level)
+	local index = #tiers
+	while index > 1 and tiers[index][1] > level do index -= 1 end
+	return tiers[index], tiers[index + 1]
+end
+
+-- Cible de la quête de niveau, les mêmes noms que les modèles du jeu.
+local function questMobName()
+	local level = readLevel()
+	if not level then return nil end
+	return tierForLevel(level)[2]
+end
+
+-- QuestBar n'existe que pendant une quête. On prend les premiers textes visibles.
+local function questHudText()
+	local bar = playerGui:FindFirstChild("QuestBar")
+	if not bar then return nil end
+	if bar:IsA("ScreenGui") and not bar.Enabled then return nil end
+	local chunks = {}
+	for _, desc in bar:GetDescendants() do
+		if desc:IsA("TextLabel") and desc.Visible and #desc.Text > 2 then
+			table.insert(chunks, desc.Text)
+			if #chunks == 3 then break end
+		end
+	end
+	if #chunks == 0 then return nil end
+	return table.concat(chunks, " · ")
+end
+
 local function refresh()
 	if not status or not guide or not result then return end
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
 	local tool = character and character:FindFirstChildOfClass("Tool")
 	local label = resolve(playerGui, config.questLabel)
-	local quest = if label and label:IsA("TextLabel") and label.Text ~= "" then label.Text else stat("quest")
+	local quest = questHudText() or (if label and label:IsA("TextLabel") and label.Text ~= "" then label.Text else stat("quest"))
 	local level, source = readLevel()
 	local health = if humanoid then string.format("%d/%d", math.ceil(humanoid.Health), math.ceil(humanoid.MaxHealth)) else "—"
+	local targetName = if stat("ready") == true then "Return to quest giver" else stat("target") or questMobName() or "—"
 	status.Text = string.format("Level %s   •   XP %s   •   %s ¥\nWeapon: %s   •   HP: %s\nQuest: %s\nTarget: %s",
 		tostring(level or "—"), tostring(stat("xp") or "—"), tostring(stat("yen") or "—"),
 		tostring(if tool then tool.Name else stat("weapon") or "—"), health, tostring(quest or "—"),
-		tostring(if stat("ready") == true then "Return to quest giver" else stat("target") or "—"))
+		tostring(targetName))
 	levelBox.Text = if level then "Player level: " .. level .. "  ·  " .. source else (if source == "HUD" then "Waiting for player level…" else source)
 	if level then
-		local index = #tiers
-		while index > 1 and tiers[index][1] > level do index -= 1 end
-		local tier, following = tiers[index], tiers[index + 1]
+		local tier, following = tierForLevel(level)
 		local nextText = if following then "Next unlock: " .. following[1] else "Final listed quest"
 		guide.Text = string.format("Level %d • %d × %s\n%d ¥ • %d XP\n%s",tier[1],tier[3],tier[2],tier[4],tier[5],nextText)
 	else
 		guide.Text = "The quest will appear when your character level is available."
 	end
-	if marker and (not marker.Adornee or not marker.Adornee:IsDescendantOf(workspace)) then
+	if marker and (not marker.Parent or not marker.Adornee or not marker.Adornee:IsDescendantOf(workspace)) then
 		clearMarker()
 		result.Text = "Target left the loaded area."
 	end
@@ -423,8 +457,8 @@ local function clearRoute()
 	local old = route
 	route = nil
 	if old then
+		-- Path n'est pas une Instance : pas de Destroy. Couper Blocked suffit pour le GC.
 		if old.blocked then old.blocked:Disconnect() end
-		if old.path and not old.pending then old.path:Destroy() end
 	end
 end
 
@@ -450,13 +484,16 @@ end
 
 local function candidates(root, returning)
 	local folder = resolve(workspace, if returning then config.world.givers else config.world.enemies)
-	local wanted = if returning then stat("quest") else stat("target")
+	local wanted = if returning then stat("quest") else (stat("target") or questMobName())
 	local matches = {}
 	local path = if returning then config.world.givers else config.world.enemies
 	if not folder and (type(path) ~= "table" or #path == 0) then
 		return matches, "Default controls: left click to attack, Z/X/C/V/B for skills.\nQuest markers: M → Settings → Navigation."
 	end
 	if not folder then return matches, "Missing folder: " .. table.concat(if returning then config.world.givers else config.world.enemies, ".") end
+	if not returning and (type(wanted) ~= "string" or wanted == "") then
+		return matches, "Waiting for player level to pick the quest mob."
+	end
 	for _, model in folder:GetChildren() do
 		if not model:IsA("Model") or Players:GetPlayerFromCharacter(model) then continue end
 		local hp = model:FindFirstChildOfClass("Humanoid")
@@ -464,7 +501,7 @@ local function candidates(root, returning)
 		if not hp or hp.Health <= 0 or not part or not part:IsA("BasePart") then continue end
 		local attr = if returning then config.giverId else config.enemyId
 		local id = (attr and model:GetAttribute(attr)) or model.Name
-		if wanted and wanted ~= "" and id ~= wanted then continue end
+		if type(wanted) == "string" and wanted ~= "" and string.lower(id) ~= string.lower(wanted) then continue end
 		if not string.find(string.lower(model.Name), string.lower(config.nameFilter), 1, true) then continue end
 		local valid = true
 		for name, value in pairs(config.attributes) do
@@ -525,7 +562,7 @@ actions["Highlight"] = function(target)
 	marker = Instance.new("Highlight")
 	marker.DepthMode = Enum.HighlightDepthMode.Occluded
 	marker.Adornee = target.model
-	marker.Parent = panel
+	marker.Parent = gui
 	return true
 end
 function actions.Follow(target, root, h)
@@ -548,13 +585,15 @@ function actions.Follow(target, root, h)
 		task.spawn(function()
 			local ok = pcall(function() path:ComputeAsync(start, goal) end)
 			pendingJob = false
+			local humAlive = false
+			pcall(function()
+				humAlive = h.Parent ~= nil and h.Health > 0
+			end)
 			if token ~= generation or not active or not follow or selected ~= target.model
-				or not target.part:IsDescendantOf(workspace) or h.Health <= 0 then
-				path:Destroy()
+				or not target.part:IsDescendantOf(workspace) or not humAlive then
 				return
 			end
 			if not ok or path.Status ~= Enum.PathStatus.Success then
-				path:Destroy()
 				retryAt = os.clock() + config.retrySeconds
 				navText = "Waiting to retry"
 				return
@@ -622,10 +661,11 @@ local function setAuto(enabled)
 end
 local customPress = type(config.combatInput.press) == "function"
 if not customPress then
-	config.combatInput.press = function()
+	config.combatInput.press = function(_, tool)
 		local remote = endpoint(config.manualRemote)
 		if not remote or not selected or stat("ready") == true then return false end
-		remote:FireServer(selected)
+		local weapon = if tool and tool.Name ~= "" then tool.Name else "Katana"
+		remote:FireServer("M1", weapon, false)
 		return true
 	end
 end
@@ -931,7 +971,9 @@ local function cleanup()
 	stop()
 end
 listen(connections, gui.Destroying, cleanup)
-listen(connections, script.Destroying, function() cleanup() gui:Destroy() end)
+if script then
+	listen(connections, script.Destroying, function() cleanup() gui:Destroy() end)
+end
 
 local started, startupError = pcall(toggleActive)
 if not started then
