@@ -1,1524 +1,841 @@
-return [=====[
--- Weak Legacy 2 • Prototype V3 pour Roblox Studio
--- Dans un lieu vide, en mode édition : coller ce fichier dans la barre de commande, valider, puis cliquer sur Jouer.
-local sources = {}
-table.insert(sources, {game:GetService("ReplicatedStorage"), "ModuleScript", "CombatData", [====[
-local CombatData = {}
+-- LocalScript autonome, à placer dans StarterPlayerScripts.
+-- Chaque chemin est une liste de noms depuis sa racine. {} désactive un chemin.
+local config = {
+	profileLabel = "Weak Legacy 2 • GUI v8.1",
+	toolKey = Enum.KeyCode.F4,
+	hideKey = Enum.KeyCode.F5,
+	toggle = Enum.KeyCode.F6,
+	scan = Enum.KeyCode.F7,
+	followKey = Enum.KeyCode.F8,
+	foldKey = Enum.KeyCode.F9,
 
-CombatData.DefaultWeapon = "Epee"
-CombatData.WeaponOrder = { "Epee", "Arc", "Baton" } -- ordre du changement d'arme (Q)
+	-- Pour une expérience que vous développez, brancher ici les mêmes fonctions
+	-- locales que le bouton d’attaque de votre interface. Appels synchrones.
+	-- press(character, toolOuNil) et release(character, toolOuNil).
+	combatInput = {},
 
--- Types de skills :
---   heal   : soigne le joueur (en auto : seulement sous "below" de vie)
---   single : dégâts sur le mob le plus proche
---   aoe    : dégâts de zone (center = "target" -> autour du mob le plus proche,
---            sinon autour du joueur). minTargets : nombre de mobs minimum en auto.
--- L'ordre dans la liste = l'ordre de priorité de l'auto-combat.
-CombatData.Weapons = {
-	Epee = {
-		name = "Épée",
-		attackRange = 12,
-		attackDamage = 10,
-		attackCooldown = 1.0,
-		skills = {
-			{ id = "epee_soin",  name = "Soin",          type = "heal",   cooldown = 15, amount = 30, below = 0.6, defaultKey = "One" },
-			{ id = "epee_onde",  name = "Onde de choc",  type = "aoe",    cooldown = 10, damage = 25, radius = 15, minTargets = 2, defaultKey = "Two" },
-			{ id = "epee_coup",  name = "Coup puissant", type = "single", cooldown = 5,  damage = 40, defaultKey = "Three" },
-		},
+	-- Placement optionnel en combat (désactivé par défaut).
+	-- Distance spécifique quand Marche et Combat sont activés sur un ennemi.
+	combatPositioning = {
+		enabled = false,
+		mode = "moveTo",
+		stopDistance = 8,
 	},
 
-	Arc = {
-		name = "Arc",
-		attackRange = 28,
-		attackDamage = 7,
-		attackCooldown = 0.6,
-		skills = {
-			{ id = "arc_regen", name = "Régénération",    type = "heal",   cooldown = 20, amount = 40, below = 0.5, defaultKey = "One" },
-			{ id = "arc_pluie", name = "Pluie de flèches", type = "aoe",   cooldown = 12, damage = 30, radius = 18, minTargets = 2, center = "target", defaultKey = "Two" },
-			{ id = "arc_tir",   name = "Tir précis",      type = "single", cooldown = 6,  damage = 60, defaultKey = "Three" },
-		},
+	-- Compétences manuelles de votre projet. Exemple de forme :
+	-- {id="Soin", key=Enum.KeyCode.H, delay=2, enabled=true, run=fonctionLocaleDeSoin}
+	-- run(character, tool) est synchrone ; false signale une action refusée.
+	skills = {},
+
+	path = {AgentRadius = 2, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 4},
+	replanInterval = 0.35, -- limite des recalculs réussis
+	prediction = 0.2, -- anticipation horizontale en secondes, plafonnée à 4 studs
+	targetReplan = 3, -- déplacement de la cible depuis le calcul, en studs
+	retrySeconds = 1.5,
+	waypointTimeout = 5,
+
+	-- Filtres cumulatifs facultatifs. Seuls les modèles enfants directs sont parcourus.
+	nameFilter = "", -- fragment du nom, sans distinction de casse
+	attributes = {}, -- exemple : {Faction = "Demon"}
+	stopDistance = 8,
+	resumeMargin = 2, -- Après un arrêt, reprendre au-delà de 10 studs.
+	rootName = "HumanoidRootPart",
+	tickSeconds = 0.1,
+	radius = 100, -- studs
+
+	-- Ordre de priorité décroissant ; délais en secondes.
+	actions = {
+		{id = "Repère", delay = 0.3},
+		{id = "Marche", delay = 0.1},
 	},
 
-	Baton = {
-		name = "Bâton",
-		attackRange = 22,
-		attackDamage = 9,
-		attackCooldown = 0.8,
-		skills = {
-			{ id = "baton_soin", name = "Soin",        type = "heal",   cooldown = 15, amount = 50, below = 0.5, defaultKey = "One" },
-			{ id = "baton_nova", name = "Nova",        type = "aoe",    cooldown = 12, damage = 35, radius = 20, minTargets = 2, center = "target", defaultKey = "Two" },
-			{ id = "baton_feu",  name = "Boule de feu", type = "single", cooldown = 4,  damage = 50, defaultKey = "Three" },
-		},
+	-- [À REMPLIR POUR LE JEU] Remplacer ces chemins par ceux du jeu cible si différents :
+	cooldownRemote = {"SkillUsed"}, -- depuis ReplicatedStorage ; {} désactive l'écoute
+	manualRemote = {"PrototypeAttack"},
+	autoRemote = {"ToggleAutoCombat"}, -- depuis ReplicatedStorage ; {} désactive l'écoute
+	world = { enemies = {"Mobs"}, givers = {"QuestNPCs"} },
+	questLabel = {}, -- depuis PlayerGui, vers un TextLabel facultatif
+	stats = {
+		level = {attribute = "Level", display = {"Level", "Niveau", "Lvl"}},
+		xp = {attribute = "XP", display = {"XP", "EXP"}},
+		yen = {path = {"leaderstats", "Yen"}, display = {"Yen", "Yens"}},
+		weapon = {attribute = "Weapon"},
+		quest = {attribute = "ActiveQuestId"},
+		target = {attribute = "QuestTarget"},
+		ready = {attribute = "QuestReady"},
 	},
+	enemyId = "QuestMobId",
+	giverId = "QuestId",
 }
 
--- Touches qu'on ne peut pas donner à un skill (déjà utilisées ailleurs)
-local reserved = {}
-for _, name in ipairs({
-	"F", "G", "H", "B", "V", "X", "C", "Q", "K", "R",
-	"W", "A", "S", "D", "Z", "Space", "LeftShift", "Up", "Down", "Tab",
-}) do
-	reserved[name] = true
-end
+-- Source : https://www.weak-legacy-2.wiki/guide/weak-legacy-2-all-quests
+-- Niveau minimal, cible, quantité, yens, XP de quête.
+local tiers = {
+	{1, "Weak Demon", 5, 100, 500},
+	{10, "Demon", 5, 250, 3000},
+	{30, "Winter Demon", 5, 400, 5000},
+	{50, "Strong Demon", 5, 700, 7000},
+	{70, "Lower Moon Demon 6", 5, 1000, 10000},
+	{100, "Lower Moon Demon 5", 5, 1500, 15000},
+	{130, "Lower Moon Demon 4", 5, 2500, 20000},
+	{150, "Tanjiro", 1, 2000, 20000},
+	{175, "Rengoku", 1, 4000, 25000},
+	{200, "Nezuko", 1, 5000, 30000},
+	{250, "Zenitsu", 1, 6000, 35000},
+	{300, "Tokito", 1, 7000, 40000},
+	{350, "Akaza", 1, 8000, 45000},
+	{375, "Kaigaku", 1, 9000, 50000},
+	{400, "Tengen", 1, 10000, 55000},
+	{450, "Gyutaro", 1, 12000, 60000},
+	{475, "Hantengu", 1, 15000, 65000},
+	{500, "Shinobu", 1, 18000, 70000},
+	{525, "Mitsuri", 1, 20000, 80000},
+	{550, "Rui", 1, 23000, 90000},
+	{575, "Sanemi", 1, 25000, 100000},
+	{625, "Obani", 1, 27000, 120000},
+	{700, "Mutated Demon", 6, 27500, 125500},
+	{750, "Half Speed Art User", 6, 28000, 131300},
+	{800, "Speed Art User", 6, 28700, 136800},
+	{850, "Half Dream Manipulation User", 6, 29000, 140000},
+	{900, "Dream Manipulation User", 6, 30000, 145000},
+	{950, "Tanjiro (Sun)", 1, 31000, 150000},
+	{1000, "Daki", 1, 31500, 155000},
+	{1050, "Kanao", 1, 32000, 160000},
+	{1100, "Tomioka", 1, 33000, 165000},
+	{1150, "Yoriichi (Half Form)", 1, 33500, 170000},
+	{1200, "Douma", 1, 35000, 175000},
+	{1250, "Susamaru", 1, 37000, 180000},
+	{1300, "Yahaba", 1, 39000, 185000},
+	{1400, "Awakened Kaigaku", 1, 40000, 190000},
+}
+local manualLevel
+local levelBox, guide
 
-function CombatData.IsReserved(keyName)
-	return reserved[keyName] == true
-end
-
-return CombatData
-
-
-]====]})
-table.insert(sources, {game:GetService("ReplicatedStorage"), "ModuleScript", "QuestData", [====[
-local quests = {}
-local function add(id, minLevel, target, amount, reward, xp)
- quests[id] = {minLevel=minLevel, target=target, name="Mission • "..target, amount=amount, reward=reward, xp=xp, dialogue={offer="Objectif : "..amount.." × "..target, progress="Mission en cours.", done="Mission terminée !", already="Mission déjà accomplie."}}
-end
-add("weak", 1, "Weak Demon", 5, 100, 500)
-add("regular", 10, "Demon", 5, 250, 3000)
-add("winter", 30, "Winter Demon", 5, 400, 5000)
-add("strong", 50, "Strong Demon", 5, 700, 7000)
-add("lower6", 70, "Lower Moon Demon 6", 5, 1000, 10000)
-add("lower5", 100, "Lower Moon Demon 5", 5, 1500, 15000)
-add("lower4", 130, "Lower Moon Demon 4", 5, 2500, 20000)
-add("tanjiro", 150, "Tanjiro", 1, 2000, 20000)
-return quests]====]})
-table.insert(sources, {game:GetService("ReplicatedStorage"), "ModuleScript", "TargetIdentity", [====[
--- Optional string attribute on a mob, set in Studio or by the server spawner.
-return function(model)
-	local id = model:GetAttribute("QuestMobId")
-	if typeof(id) == "string" and id ~= "" then
-		return id
+-- Valider une fois les délais et identifiants avant de créer l’interface.
+local configured, ids = {}, {}
+for _, entry in ipairs(config.actions) do
+	if type(entry) == "table" and type(entry.id) == "string" and entry.id ~= ""
+		and not ids[entry.id] and type(entry.delay) == "number"
+		and entry.delay >= 0 and entry.delay < math.huge then
+		ids[entry.id] = true
+		table.insert(configured, entry)
+	else
+		warn("Suivi : entrée d’action invalide ou dupliquée")
 	end
-	return model.Name
 end
-]====]})
-table.insert(sources, {game:GetService("ServerScriptService"), "Script", "CombatServer", [====[
+
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local targetIdentity = require(ReplicatedStorage:WaitForChild("TargetIdentity"))
-local DataStoreService = game:GetService("DataStoreService")
-local HttpService = game:GetService("HttpService")
-local Debris = game:GetService("Debris")
-
-local CombatData = require(ReplicatedStorage:WaitForChild("CombatData"))
-local mobsFolder = workspace:WaitForChild("Mobs")
-local store
-pcall(function() store = DataStoreService:GetDataStore("WL2Prototype_Loadout_v1") end)
-
--- RÉGLAGES
-local TICK = 0.1                    -- fréquence de l'auto-combat
-local GLOBAL_COOLDOWN = 0.8         -- délai minimum entre deux actions
-local FAST_GLOBAL_COOLDOWN = 0.3    -- idem en mode coups rapides
-local FAST_HIT_COOLDOWN_MULT = 0.3  -- coups rapides : attaque normale 3x plus rapide...
-local FAST_HIT_DAMAGE_MULT = 0.7    -- ...mais à 70 % des dégâts
-local EXECUTE_THRESHOLD = 0.5       -- à 50 % de dégâts subis, le coup suivant exécute le mob (0 = désactivé)
-local VOID_DEPTH = 500              -- profondeur sous la map
-local SWAP_DELAY = 0.5              -- délai minimum entre deux changements d'arme
-local AUTOSAVE_INTERVAL = 120
-
--- Remotes
-local function makeRemote(name)
-	local remote = Instance.new("RemoteEvent")
-	remote.Name = name
-	remote.Parent = ReplicatedStorage
-	return remote
+local Input = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local player = Players.LocalPlayer
+local logTag = "[WL2 Suivi GUI v8.1]"
+if not player then
+	warn(logTag, "LocalPlayer absent. Placer ce LocalScript dans StarterPlayerScripts.")
+	return
+end
+local playerGui = player:WaitForChild("PlayerGui", 10)
+if not playerGui then
+	warn(logTag, "En attente de PlayerGui depuis 10 secondes.")
+	playerGui = player:WaitForChild("PlayerGui")
+end
+if playerGui:FindFirstChild("CombatQuestTracker") then
+	warn(logTag, "CombatQuestTracker est déjà présent. Vérifier la version affichée.")
+	return
 end
 
-local toggleAutoCombatRemote = makeRemote("ToggleAutoCombat") -- (utilisé aussi par l'auto-farm)
-local toggleFastHitRemote = makeRemote("ToggleFastHit")
-local swapWeaponRemote = makeRemote("SwapWeapon")
-local setSkillKeyRemote = makeRemote("SetSkillKey")
-local castSkillRemote = makeRemote("CastSkill")
-local skillUsedRemote = makeRemote("SkillUsed")
-
--- Données par joueur
-local states = {}      -- joueur -> { nextAction, nextAttack, ready = {}, lastSwap }
-local loadouts = {}    -- joueur -> { [weaponId] = { [skillId] = "NomDeTouche" ou false } }
-local saveAllowed = {}
-
-local function getState(player)
-	local state = states[player]
-	if not state then
-		state = { nextAction = 0, nextAttack = 0, ready = {}, lastSwap = 0 }
-		states[player] = state
+local function resolve(root, path)
+	if type(path) ~= "table" or #path == 0 then return nil end
+	for _, name in ipairs(path) do
+		if type(name) ~= "string" or name == "" then return nil end
+		root = root:FindFirstChild(name)
+		if not root then return nil end
 	end
-	return state
+	return root
 end
 
-local function getWeapon(player)
-	local weaponId = player:GetAttribute("Weapon")
-	if not CombatData.Weapons[weaponId] then
-		weaponId = CombatData.DefaultWeapon
+local function stat(key)
+	local spec = config.stats[key]
+	if not spec then return nil end
+	if spec.attribute and spec.attribute ~= "" then
+		local value = player:GetAttribute(spec.attribute)
+		if value ~= nil then return value end
 	end
-	return weaponId, CombatData.Weapons[weaponId]
-end
-
-local function getKey(player, weaponId, skillId)
-	local loadout = loadouts[player]
-	local key = loadout and loadout[weaponId] and loadout[weaponId][skillId]
-	return key or nil -- false (skill retiré) devient nil
-end
-
--- Le client lit les touches via cet attribut (texte JSON)
-local function pushLoadout(player)
-	player:SetAttribute("LoadoutJSON", HttpService:JSONEncode(loadouts[player] or {}))
-end
-
-local function defaultLoadouts()
-	local result = {}
-	for weaponId, weapon in pairs(CombatData.Weapons) do
-		result[weaponId] = {}
-		for _, skill in ipairs(weapon.skills) do
-			result[weaponId][skill.id] = skill.defaultKey or false
-		end
-	end
-	return result
-end
-
--- Affichage des dégâts au-dessus du mob
-local function popup(mob, text, color)
-	local part = mob:FindFirstChild("Head") or mob:FindFirstChild("HumanoidRootPart")
-	if not part then return end
-
-	local gui = Instance.new("BillboardGui")
-	gui.Size = UDim2.fromOffset(100, 30)
-	gui.StudsOffset = Vector3.new(0, 3, 0)
-	gui.AlwaysOnTop = true
-
-	local label = Instance.new("TextLabel")
-	label.Size = UDim2.fromScale(1, 1)
-	label.BackgroundTransparency = 1
-	label.Text = text
-	label.TextColor3 = color
-	label.TextScaled = true
-	label.Font = Enum.Font.GothamBold
-	label.Parent = gui
-
-	gui.Parent = part
-	Debris:AddItem(gui, 1)
-end
-
--- Les dégâts augmentent de 10 % par niveau (voir progression_autofarm_roblox.lua)
-local function scaled(player, damage)
-	local level = player:GetAttribute("Level") or 1
-	return math.floor(damage * (1 + 0.1 * (level - 1)))
-end
-
--- Mobs vivants autour d'un point (targetName = nil -> tous les mobs), du plus proche au plus loin
-local function findTargets(origin, targetName, radius)
-	local list = {}
-	for _, mob in ipairs(mobsFolder:GetChildren()) do
-		if not targetName or targetIdentity(mob) == targetName then
-			local humanoid = mob:FindFirstChildOfClass("Humanoid")
-			local mobRoot = mob:FindFirstChild("HumanoidRootPart")
-			if humanoid and mobRoot and humanoid.Health > 0 then
-				local distance = (mobRoot.Position - origin).Magnitude
-				if distance <= radius then
-					table.insert(list, { model = mob, humanoid = humanoid, root = mobRoot, distance = distance })
-				end
+	local obj = resolve(player, spec.path)
+	if not obj and spec.display then
+		local board = player:FindFirstChild("leaderstats")
+		if board then
+			for _, name in ipairs(spec.display) do
+				obj = board:FindFirstChild(name)
+				if obj then break end
 			end
 		end
 	end
-	table.sort(list, function(a, b)
-		return a.distance < b.distance
-	end)
-	return list
+	if obj and (obj:IsA("IntValue") or obj:IsA("NumberValue") or obj:IsA("StringValue") or obj:IsA("BoolValue")) then
+		return obj.Value
+	end
+	return nil
 end
 
--- Exécution : le mob meurt (la quête compte le kill) puis part sous la map
-local function execute(target)
-	local mob = target.model
-	if mob:GetAttribute("Executed") then return end
-	mob:SetAttribute("Executed", true)
+local gui = Instance.new("ScreenGui")
+gui.Name = "CombatQuestTracker"
+gui.ResetOnSpawn = false
+gui.Parent = playerGui
 
-	target.humanoid.Health = 0 -- déclenche Died : crédit du kill pour la quête
-
-	task.delay(0.2, function() -- le crédit de kill dépend de la position : on attend un peu
-		if not mob.Parent then return end
-		for _, part in ipairs(mob:GetDescendants()) do
-			if part:IsA("BasePart") then
-				part.Anchored = true
-			end
-		end
-		mob:PivotTo(mob:GetPivot() - Vector3.new(0, VOID_DEPTH, 0))
-		task.delay(2, function()
-			mob:Destroy()
-		end)
-	end)
+local panel, body, windowLimit
+local function row(parent, className, top, height)
+	local obj = Instance.new(className)
+	obj.Position = UDim2.fromOffset(12, top)
+	obj.Size = UDim2.new(1, -24, 0, height)
+	local limit = Instance.new("UISizeConstraint")
+	limit.MaxSize = Vector2.new(360, height)
+	limit.Parent = obj
+	obj.BackgroundColor3 = Color3.fromRGB(28, 33, 40)
+	obj.TextColor3 = Color3.fromRGB(241, 242, 245)
+	obj.Font = Enum.Font.Gotham
+	obj.TextSize = 15
+	obj.TextWrapped = true
+	obj.BorderSizePixel = 0
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 7)
+	corner.Parent = obj
+	obj.Parent = parent
+	return obj
 end
 
-local function hit(player, target, damage, color)
-	local humanoid = target.humanoid
+local toolbar = Instance.new("Frame")
+toolbar.Position = UDim2.fromOffset(10, 8)
+toolbar.Size = UDim2.new(1, -20, 0, 32)
+toolbar.BackgroundTransparency = 1
+toolbar.Parent = gui
+local barLimit = Instance.new("UISizeConstraint")
+barLimit.MaxSize = Vector2.new(384, 32)
+barLimit.Parent = toolbar
+local toggle = row(toolbar, "TextButton", 0, 32)
+toggle.Position = UDim2.fromOffset(0, 0)
+local hideButton = row(toolbar, "TextButton", 0, 32)
+hideButton.Position = UDim2.new(0.66, 3, 0, 0)
+hideButton.Size = UDim2.new(0.34, -3, 1, 0)
+local combatButton
+local combatEnabled = false
 
-	if EXECUTE_THRESHOLD > 0 and humanoid.Health / humanoid.MaxHealth <= 1 - EXECUTE_THRESHOLD then
-		execute(target)
-		popup(target.model, "EXÉCUTION", Color3.fromRGB(255, 50, 50))
-		return
+local status, scan, result, followButton, foldButton, toolButton
+local hidden = false
+
+local function updateBodyCanvas()
+	if not body then return end
+	local maxBottom = 0
+	for _, child in ipairs(body:GetChildren()) do
+		if child:IsA("GuiObject") and child.Visible then
+			local bottom = child.Position.Y.Offset + child.Size.Y.Offset
+			if bottom > maxBottom then maxBottom = bottom end
+		end
 	end
-
-	local amount = scaled(player, damage)
-	humanoid:TakeDamage(amount)
-	popup(target.model, "-" .. amount, color or Color3.new(1, 1, 1))
+	body.CanvasSize = UDim2.fromOffset(0, math.max(120, maxBottom + 16))
 end
 
--- Lance un skill. manual = true : lancé par le joueur (cible n'importe quel mob proche,
--- 1 mob suffit, soin possible dès qu'il manque de la vie)
-local function performSkill(player, state, weaponId, weapon, skill, root, humanoid, targetName, manual)
-	local used = false
-
-	if skill.type == "heal" then
-		local threshold = manual and 1 or (skill.below or 1)
-		if humanoid.Health / humanoid.MaxHealth < threshold then
-			humanoid.Health = math.min(humanoid.MaxHealth, humanoid.Health + skill.amount)
-			used = true
-		end
-	else
-		local range = skill.range or weapon.attackRange
-		local targets = findTargets(root.Position, targetName, range)
-
-		if #targets > 0 then
-			if skill.type == "single" then
-				hit(player, targets[1], skill.damage, Color3.fromRGB(255, 170, 0))
-				used = true
-
-			elseif skill.type == "aoe" then
-				local center = root.Position
-				if skill.center == "target" then
-					center = targets[1].root.Position
-				end
-				local inArea = findTargets(center, targetName, skill.radius)
-				local minimum = manual and 1 or (skill.minTargets or 1)
-
-				if #inArea >= minimum then
-					for _, target in ipairs(inArea) do
-						hit(player, target, skill.damage, Color3.fromRGB(80, 160, 255))
-					end
-					used = true
-				end
-			end
-		end
-	end
-
-	if used then
-		state.ready[skill.id] = os.clock() + skill.cooldown
-		skillUsedRemote:FireClient(player, skill.id, skill.cooldown)
-	end
-	return used
+local function createPanel()
+	panel = Instance.new("Frame")
+	panel.Name = "CombatQuestPanel"
+	panel.Position = UDim2.fromOffset(10, 48)
+	panel.Size = UDim2.new(1, -20, 1, -60)
+	panel.BackgroundColor3 = Color3.fromRGB(20, 24, 31)
+	panel.BorderSizePixel = 0
+	panel.ClipsDescendants = true
+	panel.Parent = gui
+	windowLimit = Instance.new("UISizeConstraint")
+	windowLimit.MaxSize = Vector2.new(384, 490)
+	windowLimit.Parent = panel
+	local corner = Instance.new("UICorner")
+	corner.Parent = panel
+	local title = row(panel, "TextLabel", 8, 32)
+	title.Size = UDim2.new(1, -120, 0, 32)
+	title.Text = "Weak Legacy 2"
+	title.Font = Enum.Font.GothamBold
+	foldButton = row(panel, "TextButton", 8, 32)
+	foldButton.Position = UDim2.new(1, -104, 0, 8)
+	foldButton.Size = UDim2.fromOffset(92, 32)
+	body = Instance.new("ScrollingFrame")
+	body.Name = "Fonctions"
+	body.Position = UDim2.fromOffset(0, 48)
+	body.Size = UDim2.new(1, 0, 1, -48)
+	body.BackgroundTransparency = 1
+	body.BorderSizePixel = 0
+	body.ScrollBarThickness = 4
+	body.ScrollingDirection = Enum.ScrollingDirection.Y
+	body.Parent = panel
+	levelBox = row(body, "TextBox", 0, 32)
+	levelBox.PlaceholderText = "Ton niveau • valider avec Entrée"
+	levelBox.ClearTextOnFocus = false
+	levelBox.Text = manualLevel and tostring(manualLevel) or ""
+	guide = row(body, "TextLabel", 38, 68)
+	status = row(body, "TextLabel", 112, 82)
+	scan = row(body, "TextButton", 202, 34)
+	followButton = row(body, "TextButton", 242, 34)
+	toolButton = row(body, "TextButton", 282, 36)
+	combatButton = row(body, "TextButton", 324, 36)
+	result = row(body, "TextLabel", 366, 104)
+	toolButton.Text = "Utiliser l’outil équipé • " .. config.toolKey.Name
+	updateBodyCanvas()
 end
 
--- Actions envoyées par le client
-toggleAutoCombatRemote.OnServerEvent:Connect(function(player)
-	player:SetAttribute("AutoCombat", not (player:GetAttribute("AutoCombat") ~= false))
-end)
-
-toggleFastHitRemote.OnServerEvent:Connect(function(player)
-	player:SetAttribute("FastHit", not (player:GetAttribute("FastHit") == true))
-end)
-
-swapWeaponRemote.OnServerEvent:Connect(function(player)
-	local state = getState(player)
-	if os.clock() - state.lastSwap < SWAP_DELAY then return end
-	state.lastSwap = os.clock()
-
-	local currentId = getWeapon(player)
-	local order = CombatData.WeaponOrder
-	local index = table.find(order, currentId) or 0
-	player:SetAttribute("Weapon", order[index % #order + 1])
-end)
-
-setSkillKeyRemote.OnServerEvent:Connect(function(player, weaponId, skillId, keyName)
-	local weapon = CombatData.Weapons[weaponId]
-	local loadout = loadouts[player]
-	if not weapon or not loadout then return end
-
-	local found = false
-	for _, skill in ipairs(weapon.skills) do
-		if skill.id == skillId then
-			found = true
-		end
-	end
-	if not found then return end
-
-	if keyName == nil then
-		loadout[weaponId][skillId] = false -- skill retiré = désactivé
-	else
-		if typeof(keyName) ~= "string" then return end
-		if not pcall(function() return Enum.KeyCode[keyName] end) then return end
-		if CombatData.IsReserved(keyName) then return end
-
-		-- Si un autre skill de cette arme avait déjà cette touche, on la lui retire
-		for otherId, otherKey in pairs(loadout[weaponId]) do
-			if otherKey == keyName then
-				loadout[weaponId][otherId] = false
-			end
-		end
-		loadout[weaponId][skillId] = keyName
-	end
-
-	pushLoadout(player)
-end)
-
-castSkillRemote.OnServerEvent:Connect(function(player, skillId)
+local connections, session = {}, {}
+local active, marker = false, nil
+local function listen(group, signal, fn)
+	table.insert(group, signal:Connect(fn))
+end
+local function disconnect(group)
+	for _, connection in ipairs(group) do connection:Disconnect() end
+	table.clear(group)
+end
+local function clearMarker()
+	if marker then marker:Destroy() end
+	marker = nil
+end
+local function refresh()
+	if not status or not guide or not result then return end
 	local character = player.Character
 	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if not humanoid or not root or humanoid.Health <= 0 then return end
-
-	local state = getState(player)
-	local weaponId, weapon = getWeapon(player)
-
-	for _, skill in ipairs(weapon.skills) do
-		if skill.id == skillId and getKey(player, weaponId, skillId) then
-			if os.clock() >= (state.ready[skillId] or 0) then
-				performSkill(player, state, weaponId, weapon, skill, root, humanoid, nil, true)
-			end
-		end
-	end
-end)
-
--- Chargement / sauvegarde (arme et touches choisies)
-local function onPlayerAdded(player)
-	player:SetAttribute("AutoCombat", true)
-	player:SetAttribute("FastHit", false)
-
-	local weaponId = CombatData.DefaultWeapon
-	local mine = defaultLoadouts()
-	saveAllowed[player] = true
-
-	local ok, saved = pcall(function()
-		return store:GetAsync("combat_" .. player.UserId)
-	end)
-	if ok then
-		if typeof(saved) == "table" then
-			if CombatData.Weapons[saved.weapon] then
-				weaponId = saved.weapon
-			end
-			if typeof(saved.loadouts) == "table" then
-				for savedWeapon, keys in pairs(saved.loadouts) do
-					if mine[savedWeapon] and typeof(keys) == "table" then
-						for skillId, key in pairs(keys) do
-							if mine[savedWeapon][skillId] ~= nil then
-								mine[savedWeapon][skillId] = key
-							end
-						end
-					end
-				end
-			end
-		end
+	local tool = character and character:FindFirstChildOfClass("Tool")
+	local label = resolve(playerGui, config.questLabel)
+	local quest = if label and label:IsA("TextLabel") and label.Text ~= "" then label.Text else stat("quest")
+	local health = if humanoid then string.format("%d/%d", math.ceil(humanoid.Health), math.ceil(humanoid.MaxHealth)) else "—"
+	status.Text = string.format("Niv. %s   •   XP %s   •   %s ¥\nArme : %s   •   PV : %s\nQuête : %s\nObjectif : %s",
+		tostring(manualLevel or stat("level") or "—"), tostring(stat("xp") or "—"), tostring(stat("yen") or "—"),
+		tostring(if tool then tool.Name else stat("weapon") or "—"), health, tostring(quest or "—"),
+		tostring(if stat("ready") == true then "Retour au PNJ" else stat("target") or "—"))
+	local reported = stat("level")
+	local level = manualLevel or (if type(reported) == "number" or type(reported) == "string" then tonumber(reported) else nil)
+	if level then
+		local index = #tiers
+		while index > 1 and tiers[index][1] > level do index -= 1 end
+		local tier, following = tiers[index], tiers[index + 1]
+		local nextText = if following then "Prochain palier : " .. following[1] else "Dernier palier documenté"
+		guide.Text = string.format("Niv. %d • %d × %s\n%d ¥ • %d XP\n%s",tier[1],tier[3],tier[2],tier[4],tier[5],nextText)
 	else
-		saveAllowed[player] = false -- on ne sauvegarde pas pour ne pas écraser
-		warn("Chargement du combat échoué pour " .. player.Name .. " : " .. tostring(saved))
+		guide.Text = "Entre ton niveau pour afficher ton palier de quête."
 	end
-
-	loadouts[player] = mine
-	player:SetAttribute("Weapon", weaponId)
-	pushLoadout(player)
-end
-
-local function save(player)
-	if not saveAllowed[player] or not loadouts[player] then return end
-	local ok, err = pcall(function()
-		store:SetAsync("combat_" .. player.UserId, {
-			weapon = player:GetAttribute("Weapon"),
-			loadouts = loadouts[player],
-		})
-	end)
-	if not ok then
-		warn("Sauvegarde du combat échouée pour " .. player.Name .. " : " .. tostring(err))
+	if marker and (not marker.Adornee or not marker.Adornee:IsDescendantOf(workspace)) then
+		clearMarker()
+		result.Text = "Le repère a quitté la zone chargée."
 	end
 end
 
-Players.PlayerAdded:Connect(function(player)
-	task.spawn(onPlayerAdded, player)
-end)
-for _, player in ipairs(Players:GetPlayers()) do
-	task.spawn(onPlayerAdded, player)
-end
+local replicated = game:GetService("ReplicatedStorage")
+local selected, moving, remoteConnection, boundRemote
+local follow, folded = false, false
+local readyAt, skillEnds, disabled = {}, {}, {}
+local settled = false
 
-Players.PlayerRemoving:Connect(function(player)
-	save(player)
-	states[player] = nil
-	loadouts[player] = nil
-	saveAllowed[player] = nil
-end)
-
-game:BindToClose(function()
-	for _, player in ipairs(Players:GetPlayers()) do
-		task.spawn(save, player)
-	end
-	task.wait(3)
-end)
-
-task.spawn(function()
-	while true do
-		task.wait(AUTOSAVE_INTERVAL)
-		for _, player in ipairs(Players:GetPlayers()) do
-			save(player)
-		end
-	end
-end)
-
--- Boucle d'auto-combat
-task.spawn(function()
-	while true do
-		task.wait(TICK)
-
-		for _, player in ipairs(Players:GetPlayers()) do
-			local targetName = player:GetAttribute("QuestTarget")
-			local enabled = player:GetAttribute("AutoCombat") ~= false
-			local character = player.Character
-			local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-			local root = character and character:FindFirstChild("HumanoidRootPart")
-
-			if enabled and targetName and humanoid and root and humanoid.Health > 0 and loadouts[player] then
-				local state = getState(player)
-				local now = os.clock()
-
-				if now >= state.nextAction then
-					local weaponId, weapon = getWeapon(player)
-					local targets = findTargets(root.Position, targetName, weapon.attackRange)
-					local fast = player:GetAttribute("FastHit") == true
-
-					if #targets > 0 then
-						-- 1) skills équipés et prêts, dans l'ordre de priorité
-						local usedSkill = false
-						for _, skill in ipairs(weapon.skills) do
-							if getKey(player, weaponId, skill.id) and now >= (state.ready[skill.id] or 0) then
-								if performSkill(player, state, weaponId, weapon, skill, root, humanoid, targetName, false) then
-									usedSkill = true
-									break
-								end
-							end
-						end
-
-						local gcd = fast and FAST_GLOBAL_COOLDOWN or GLOBAL_COOLDOWN
-
-						if usedSkill then
-							state.nextAction = now + gcd
-						elseif now >= state.nextAttack then
-							-- 2) attaque normale (rapide si le mode coups rapides est actif)
-							local cooldown = weapon.attackCooldown * (fast and FAST_HIT_COOLDOWN_MULT or 1)
-							local damage = weapon.attackDamage * (fast and FAST_HIT_DAMAGE_MULT or 1)
-							hit(player, targets[1], damage)
-							state.nextAttack = now + cooldown
-							state.nextAction = now + math.min(gcd, cooldown)
-						end
-					end
-				end
-			end
-		end
-	end
-end)
-
-
-]====]})
-table.insert(sources, {game:GetService("ServerScriptService"), "Script", "DemoWorld", [====[
--- Monde de démonstration autonome pour un nouveau lieu Studio.
-local quests = require(game.ReplicatedStorage:WaitForChild("QuestData"))
-local function folder(name)
- local f = Instance.new("Folder")
- f.Name = name
- f.Parent = workspace
- return f
-end
-local npcs = folder("QuestNPCs")
-local mobs = folder("Mobs")
-local function part(parent, class, name, size, pos, color)
- local p = Instance.new(class)
- p.Name, p.Size, p.Position, p.Color = name, size, pos, color
- p.Anchored = true
- p.Parent = parent
- return p
-end
-part(workspace,"Part","Terrain",Vector3.new(350,2,100),Vector3.new(135,-1,0),Color3.fromRGB(66,85,70))
-part(workspace,"SpawnLocation","Départ",Vector3.new(6,1,6),Vector3.new(-4,0.5,0),Color3.fromRGB(100,155,190))
-local function dummy(parent,name,pos,questId)
- local model = Instance.new("Model")
- model.Name = name
- local root = part(model,"Part","HumanoidRootPart",Vector3.new(3,4,2),pos,questId and Color3.fromRGB(65,145,185) or Color3.fromRGB(165,82,75))
- local head = part(model,"Part","Head",Vector3.new(2,2,2),pos+Vector3.new(0,3,0),root.Color)
- local h = Instance.new("Humanoid")
- h.RequiresNeck = false
- h.Parent = model
- model.PrimaryPart = root
- if questId then model:SetAttribute("QuestId",questId) else
-  h.Died:Once(function()
-   task.delay(4,function()
-    model:Destroy()
-    dummy(parent,name,pos,nil)
-   end)
-  end)
- end
- model.Parent = parent
-end
-local ids={"weak","regular","winter","strong","lower6","lower5","lower4","tanjiro"}
-for index,id in ipairs(ids) do
- local quest=quests[id]
- local x=(index-1)*38
- dummy(npcs,"Niv. "..quest.minLevel.." • "..quest.target,Vector3.new(x,2,0),id)
- for n=1,math.min(quest.amount,3) do
-  dummy(mobs,quest.target,Vector3.new(x+(n-2)*5,2,18),nil)
- end
-end
-]====]})
-table.insert(sources, {game:GetService("ServerScriptService"), "ModuleScript", "Progression", [====[
--- Adaptateur serveur. Remplacer award et init par les appels à votre profil privé.
-local Progression = {}
-function Progression.init(player)
- if player:GetAttribute("Level") == nil then player:SetAttribute("Level", 1) end
- if player:GetAttribute("XP") == nil then player:SetAttribute("XP", 0) end
-end
-function Progression.award(player, amount)
- local level = player:GetAttribute("Level") or 1
- local xp = (player:GetAttribute("XP") or 0) + amount
- -- Courbe de démonstration modifiable.
- while xp >= level * 100 do
-  xp -= level * 100
-  level += 1
- end
- player:SetAttribute("XP", xp)
- player:SetAttribute("Level", level)
-end
-return Progression
-]====]})
-table.insert(sources, {game:GetService("ServerScriptService"), "Script", "QuestServer", [====[
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local targetIdentity = require(ReplicatedStorage:WaitForChild("TargetIdentity"))
-local TextChatService = game:GetService("TextChatService")
-
-local QuestData = require(ReplicatedStorage:WaitForChild("QuestData"))
-
-local KILL_CREDIT_RADIUS = 60 -- les joueurs à moins de 60 studs reçoivent le crédit du kill
-local SCAN_RADIUS = 100       -- portée du scanner
-
--- Quêtes automatiques : accepte / rend la quête en s'approchant du PNJ (sans appuyer sur E)
-local AUTO_QUESTS = true
-local AUTO_QUEST_RADIUS = 12
-
--- Seuil de dégâts : à 70 % de dégâts, le mob est éliminé et envoyé sous la map
--- (mets 0 pour désactiver, 1 pour éliminer le mob dès le premier point de dégâts)
-local DAMAGE_THRESHOLD = 0 -- désactivé : remplacé par l'exécution du combat (EXECUTE_THRESHOLD dans CombatServer)
--- true : on peut refaire la même quête en boucle (idéal pour farmer)
--- false : chaque quête ne peut être faite qu'une seule fois
-local REPEATABLE_QUESTS = true
-
--- Événement envoyé au script de progression (XP / niveaux) quand une quête est rendue
-local ServerStorage = game:GetService("ServerStorage")
-local questCompleted = Instance.new("BindableEvent")
-questCompleted.Name = "QuestCompleted"
-questCompleted.Parent = ServerStorage
-
-local VOID_DEPTH = 500        -- profondeur sous la map (en studs)
-
--- Remotes créés automatiquement
-local questUpdate = Instance.new("RemoteEvent")
-questUpdate.Name = "QuestUpdate"
-questUpdate.Parent = ReplicatedStorage
-
-local scanMobs = Instance.new("RemoteFunction")
-scanMobs.Name = "ScanMobs"
-scanMobs.Parent = ReplicatedStorage
-
-local dialogue = Instance.new("RemoteEvent")
-dialogue.Name = "QuestDialogue"
-dialogue.Parent = ReplicatedStorage
-local Progression = require(game.ServerScriptService:WaitForChild("Progression"))
-local questNPCs = workspace:WaitForChild("QuestNPCs")
-local mobsFolder = workspace:WaitForChild("Mobs")
-
--- Données de chaque joueur (en mémoire seulement, pas de sauvegarde)
-local playerData = {}
-local giverInteract = {} -- PNJ -> fonction d'interaction (utilisée aussi par les quêtes automatiques)
-
--- La "dernière quête accessible" = la quête avec le plus haut niveau minimum
--- que le joueur peut prendre (niveau suffisant, et pas déjà faite si non répétable)
-local farmRemote = Instance.new("RemoteEvent")
-farmRemote.Name = "StudioQuestFarm"
-farmRemote.Parent = ReplicatedStorage
-
-local function chooseFarm(player, data)
-	local level = player:GetAttribute("Level") or 1
-	local best, score, exploring
-	for npc in pairs(giverInteract) do
-		local id = npc:GetAttribute("QuestId")
-		local q = QuestData[id]
-		if npc.Parent == questNPCs and q and level >= q.minLevel and (REPEATABLE_QUESTS or not data.completed[id]) then
-			local seconds = data.times[id]
-			local unseen = seconds == nil
-			local reward = if data.mode == "Yen" then q.reward else q.xp
-			local rate = reward * 60 / (seconds or math.max(1, q.amount))
-			if not best or (unseen and not exploring) or (unseen == exploring and (rate > score or (rate == score and id < best))) then
-				best, score, exploring = id, rate, unseen
-			end
-		end
-	end
-	return best
-end
-
-local function getBestQuestId(player, data)
-	local level = player:GetAttribute("Level") or 1
-	if data.mode ~= "Off" then return chooseFarm(player, data) end
-	local bestId, bestLevel = nil, -1
-
-	for id, quest in pairs(QuestData) do
-		local minLevel = quest.minLevel or 1
-		local available = REPEATABLE_QUESTS or not data.completed[id]
-		if available and minLevel <= level and minLevel > bestLevel then
-			bestId, bestLevel = id, minLevel
-		end
-	end
-	return bestId
-end
-
-local function sendUpdate(player)
-	local data = playerData[player]
-	if not data then return end
-
-	local text = "Aucune quête active"
-	if data.active then
-		local quest = QuestData[data.active.id]
-		text = string.format("%s : %d/%d %s", quest.name, data.active.progress, quest.amount, quest.target)
-	end
-	-- Cible de la quête pour l'auto-combat (nil s'il n'y a pas de quête ou si elle est terminée)
-	local target = nil
-	if data.active then
-		local quest = QuestData[data.active.id]
-		if data.active.progress < quest.amount then
-			target = quest.target
-		end
-	end
-	player:SetAttribute("QuestTarget", target)
-	player:SetAttribute("ActiveQuestId", data.active and data.active.id or nil)
-	player:SetAttribute("QuestReady", data.active ~= nil and data.active.progress >= QuestData[data.active.id].amount)
-	player:SetAttribute("BestQuestId", getBestQuestId(player, data))
-
-	questUpdate:FireClient(player, text)
-end
-
-local function say(player, npc, text)
-	local head = npc:FindFirstChild("Head")
-	if head then
-		dialogue:FireClient(player, head, text)
+local navigation = game:GetService("PathfindingService")
+local route, retryAt, navText = nil, 0, ""
+local pendingJob, generation = false, 0
+local function clearRoute()
+	local old = route
+	route = nil
+	if old then
+		if old.blocked then old.blocked:Disconnect() end
+		if old.path and not old.pending then old.path:Destroy() end
 	end
 end
 
-local function addGold(player, amount)
-	local stats = player:FindFirstChild("leaderstats")
-	local gold = stats and stats:FindFirstChild("Yen")
-	if gold then
-		gold.Value += amount
+local function stopWalking()
+	generation += 1
+	clearRoute()
+	local previous = moving
+	moving = nil
+	if previous and previous.Parent then
+		local ok, err = pcall(function()
+			local root = previous.RootPart
+			if root then previous:MoveTo(root.Position) end
+			previous:Move(Vector3.zero, false)
+		end)
+		if not ok then warn("Arrêt du mouvement : ", err) end
 	end
 end
 
--- Joueurs
-local function init(player)
-    if playerData[player] then return end
-    Progression.init(player)
-	playerData[player] = { active = nil, completed = {}, mode = "Off", times = {} }
-
-	-- Quand le niveau change, on recalcule la meilleure quête accessible
-	player:GetAttributeChangedSignal("Level"):Connect(function()
-		sendUpdate(player)
-	end)
-
-	local stats = Instance.new("Folder")
-	stats.Name = "leaderstats"
-	local gold = Instance.new("IntValue")
-	gold.Name = "Yen"
-	gold.Parent = stats
-	stats.Parent = player
-end
-Players.PlayerAdded:Connect(init)
-for _, player in Players:GetPlayers() do init(player) end
-
-Players.PlayerRemoving:Connect(function(player)
-	playerData[player] = nil
-end)
-
--- Le client dit "je suis prêt" -> on lui envoie l'état de sa quête
-questUpdate.OnServerEvent:Connect(function(player)
-	sendUpdate(player)
-end)
-
--- PNJ donneurs de quêtes
-local function setupGiver(npc)
-	local questId = npc:GetAttribute("QuestId")
-	local quest = QuestData[questId]
-	if not quest then
-		warn("Quête introuvable pour le PNJ : " .. npc.Name)
-		return
-	end
-
-	local root = npc:WaitForChild("HumanoidRootPart")
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.ActionText = "Parler"
-	prompt.ObjectText = npc.Name
-	prompt.Parent = root
-
-	local function interact(player)
-		local data = playerData[player]
-		if not data then return end
-
-		-- Quête déjà terminée
-		if data.completed[questId] then
-			say(player, npc, quest.dialogue.already)
-			return
-		end
-
-		-- Le joueur a déjà une quête active
-		if data.active then
-			if data.active.id ~= questId then
-				say(player, npc, "Termine d'abord ta quête en cours !")
-			elseif data.active.progress >= quest.amount then
-				-- Quête terminée : récompense
-				if not REPEATABLE_QUESTS then data.completed[questId] = true end
-				if data.sample and data.sample.id == questId then
-					local duration = math.max(0.1, os.clock() - data.sample.start)
-					local previous = data.times[questId]
-					data.times[questId] = if previous then previous * 0.5 + duration * 0.5 else duration
-				end
-				data.sample = nil
-				data.active = nil
-				addGold(player, quest.reward)
-				Progression.award(player, quest.xp)
-                questCompleted:Fire(player, questId)
-				say(player, npc, quest.dialogue.done)
-				sendUpdate(player)
-			else
-				say(player, npc, quest.dialogue.progress)
-			end
-			return
-		end
-
-		-- Niveau minimum
-		local level = player:GetAttribute("Level") or 1
-		if level < (quest.minLevel or 1) then
-			say(player, npc, "Reviens quand tu seras niveau " .. quest.minLevel .. " !")
-			return
-		end
-
-		-- Nouvelle quête
-		data.active = { id = questId, progress = 0 }
-		say(player, npc, quest.dialogue.offer)
-		sendUpdate(player)
-	end
-
-	prompt.Triggered:Connect(interact)
-	giverInteract[npc] = interact
+local function mapConfigured()
+	local path = if stat("ready") == true then config.world.givers else config.world.enemies
+	return resolve(workspace, path) ~= nil
 end
 
-for _, npc in ipairs(questNPCs:GetChildren()) do
-	task.spawn(setupGiver, npc)
-end
-questNPCs.ChildAdded:Connect(function(npc)
-	task.spawn(setupGiver, npc)
-end)
-
--- Quêtes automatiques : en s'approchant d'un PNJ, le joueur accepte sa quête
--- (s'il n'en a pas) ou la rend (si elle est terminée), sans appuyer sur E
-farmRemote.OnServerEvent:Connect(function(player, mode)
-	local data = playerData[player]
-	if not data or (mode ~= "Off" and mode ~= "XP" and mode ~= "Yen") then return end
-	data.mode = mode
-	data.sample = nil
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-	if root and h then h:MoveTo(root.Position) end
-	player:SetAttribute("FarmMode", mode)
-	if mode ~= "Off" then player:SetAttribute("AutoCombat", true) end
-	sendUpdate(player)
-end)
-
-local function advanceFarm(player, data, root)
-	local h = player.Character:FindFirstChildOfClass("Humanoid")
-	if not h or h.Health <= 0 then return end
-	local id = if data.active then data.active.id else chooseFarm(player, data)
-	if not id then return end
-	if not data.active then
-		player:SetAttribute("BestQuestId", id)
-		if not data.sample or data.sample.id ~= id then
-			data.sample = {id = id, start = os.clock()}
-		end
+local function candidates(root, returning)
+	local folder = resolve(workspace, if returning then config.world.givers else config.world.enemies)
+	local wanted = if returning then stat("quest") else stat("target")
+	local matches = {}
+	local path = if returning then config.world.givers else config.world.enemies
+	if not folder and (type(path) ~= "table" or #path == 0) then
+		return matches, "Commandes PC par défaut : clic gauche = attaque, Z/X/C/V/B = compétences.\nRepères de quête : M → Settings → Navigation."
 	end
-	local seconds = data.times[id]
-	local q = QuestData[id]
-	local reward = if data.mode == "Yen" then q.reward else q.xp
-	player:SetAttribute("FarmRate", if seconds then math.round(reward * 60 / seconds) else nil)
-	local hunting = data.active and data.active.progress < q.amount
-	local folder = if hunting then mobsFolder else questNPCs
-	local closest, distance = nil, math.huge
+	if not folder then return matches, "Chemin introuvable : " .. table.concat(if returning then config.world.givers else config.world.enemies, ".") end
 	for _, model in folder:GetChildren() do
-		local part = model:FindFirstChild("HumanoidRootPart")
-		local valid = model:GetAttribute("QuestId") == id
-		if hunting then
-			local mobHealth = model:FindFirstChildOfClass("Humanoid")
-			valid = targetIdentity(model) == q.target and mobHealth and mobHealth.Health > 0
+		if not model:IsA("Model") or Players:GetPlayerFromCharacter(model) then continue end
+		local hp = model:FindFirstChildOfClass("Humanoid")
+		local part = model.PrimaryPart or model:FindFirstChild(config.rootName)
+		if not hp or hp.Health <= 0 or not part or not part:IsA("BasePart") then continue end
+		local attr = if returning then config.giverId else config.enemyId
+		local id = (attr and model:GetAttribute(attr)) or model.Name
+		if wanted and wanted ~= "" and id ~= wanted then continue end
+		if not string.find(string.lower(model.Name), string.lower(config.nameFilter), 1, true) then continue end
+		local valid = true
+		for name, value in pairs(config.attributes) do
+			if model:GetAttribute(name) ~= value then valid = false break end
 		end
-		if valid and part then
-			local d = (part.Position - root.Position).Magnitude
-			if d < distance then closest, distance = part, d end
+		local distance = (root.Position - part.Position).Magnitude
+		if valid and distance <= config.radius then
+			table.insert(matches, {model = model, part = part, distance = distance, returning = returning})
 		end
 	end
-	if closest and distance > 6 then h:MoveTo(closest.Position) else h:MoveTo(root.Position) end
+	table.sort(matches, function(a, b) return a.distance < b.distance end)
+	return matches, "Aucune cible vivante à portée"
 end
 
-if AUTO_QUESTS then
-	task.spawn(function()
-		while true do
-			task.wait(0.5)
-			for _, player in ipairs(Players:GetPlayers()) do
-				local data = playerData[player]
-				local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-
-				if data and root then
-                    if data.mode ~= "Off" then advanceFarm(player, data, root) end
-					for npc, interact in pairs(giverInteract) do
-						local npcRoot = npc.Parent and npc:FindFirstChild("HumanoidRootPart")
-						local questId = npc:GetAttribute("QuestId")
-
-						if npcRoot and (npcRoot.Position - root.Position).Magnitude <= AUTO_QUEST_RADIUS then
-							local canInteract
-							if not data.active then
-								canInteract = questId == getBestQuestId(player, data) -- nouvelle quête
-							else
-								local quest = QuestData[data.active.id]
-								canInteract = data.active.id == questId
-									and data.active.progress >= quest.amount -- remise de quête
-							end
-
-							if canInteract then
-								interact(player)
-								break
-							end
-						end
-					end
-				end
+-- Le serveur annonce les compétences réellement utilisées, même en mode manuel.
+local function syncRemote()
+	local event = resolve(replicated, config.cooldownRemote)
+	if event and not event:IsA("RemoteEvent") then event = nil end
+	if event == boundRemote then return end
+	if remoteConnection then remoteConnection:Disconnect() end
+	boundRemote, remoteConnection = event, nil
+	if event then
+		remoteConnection = event.OnClientEvent:Connect(function(id, duration)
+			if typeof(id) == "string" and typeof(duration) == "number" and duration > 0 and duration < math.huge then
+				skillEnds[id] = os.clock() + duration
 			end
-		end
-	end)
-end
-
--- Mobs : on compte les kills pour les joueurs proches
-local function setupMob(mob)
-	local humanoid = mob:WaitForChild("Humanoid", 5)
-	local mobRoot = mob:WaitForChild("HumanoidRootPart", 5)
-	if not humanoid or not mobRoot then return end
-
-	-- Seuil de dégâts : le mob est éliminé puis envoyé sous la map
-	local defeated = false
-	humanoid.HealthChanged:Connect(function(health)
-		if defeated or health <= 0 or DAMAGE_THRESHOLD <= 0 then return end
-
-		if health / humanoid.MaxHealth <= 1 - DAMAGE_THRESHOLD then
-			defeated = true
-			humanoid.Health = 0 -- déclenche Died : la quête compte le kill
-
-			-- Petit délai pour que le crédit de kill (basé sur la distance) soit calculé avant
-			task.delay(0.2, function()
-				if not mob.Parent then return end
-				for _, part in ipairs(mob:GetDescendants()) do
-					if part:IsA("BasePart") then
-						part.Anchored = true
-					end
-				end
-				mob:PivotTo(mob:GetPivot() - Vector3.new(0, VOID_DEPTH, 0))
-				task.delay(2, function()
-					mob:Destroy()
-				end)
-			end)
-		end
-	end)
-
-	humanoid.Died:Connect(function()
-		for _, player in ipairs(Players:GetPlayers()) do
-			local data = playerData[player]
-			local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-
-			if data and data.active and root then
-				local quest = QuestData[data.active.id]
-				local close = (root.Position - mobRoot.Position).Magnitude <= KILL_CREDIT_RADIUS
-
-				if close and quest.target == targetIdentity(mob) and data.active.progress < quest.amount then
-					data.active.progress += 1
-					sendUpdate(player)
-				end
-			end
-		end
-	end)
-end
-
-for _, mob in ipairs(mobsFolder:GetChildren()) do
-	task.spawn(setupMob, mob)
-end
-mobsFolder.ChildAdded:Connect(function(mob)
-	task.spawn(setupMob, mob)
-end)
-
--- Scanner de mobs : renvoie les mobs vivants autour du joueur
-scanMobs.OnServerInvoke = function(player)
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	if not root then return {} end
-
-	local results = {}
-	for _, mob in ipairs(mobsFolder:GetChildren()) do
-		local humanoid = mob:FindFirstChildOfClass("Humanoid")
-		local mobRoot = mob:FindFirstChild("HumanoidRootPart")
-
-		if humanoid and mobRoot and humanoid.Health > 0 then
-			local distance = (mobRoot.Position - root.Position).Magnitude
-			if distance <= SCAN_RADIUS then
-				table.insert(results, {
-					model = mob,
-					name = mob.Name,
-					health = math.floor(humanoid.Health),
-					distance = math.floor(distance),
-				})
-			end
-		end
-	end
-
-	table.sort(results, function(a, b)
-		return a.distance < b.distance
-	end)
-	return results
-end
-
-
-]====]})
-table.insert(sources, {game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts"), "LocalScript", "CombatClient", [====[
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
-local HttpService = game:GetService("HttpService")
-local TweenService = game:GetService("TweenService")
-
-local player = Players.LocalPlayer
-local CombatData = require(ReplicatedStorage:WaitForChild("CombatData"))
-
-local toggleAutoCombatRemote = ReplicatedStorage:WaitForChild("ToggleAutoCombat")
-local toggleFastHitRemote = ReplicatedStorage:WaitForChild("ToggleFastHit")
-local swapWeaponRemote = ReplicatedStorage:WaitForChild("SwapWeapon")
-local setSkillKeyRemote = ReplicatedStorage:WaitForChild("SetSkillKey")
-local castSkillRemote = ReplicatedStorage:WaitForChild("CastSkill")
-local skillUsedRemote = ReplicatedStorage:WaitForChild("SkillUsed")
-
-local KEY_LABELS = {
-	One = "1", Two = "2", Three = "3", Four = "4", Five = "5",
-	Six = "6", Seven = "7", Eight = "8", Nine = "9", Zero = "0",
-}
-local function keyLabel(name)
-	return KEY_LABELS[name] or name
-end
-
--- État local
-local loadouts = {}
-local binding = nil -- id du skill dont on est en train de choisir la touche
-local hint = "Clique sur la touche d'un skill, puis appuie sur la nouvelle touche. Retour arrière = retirer le skill."
-
-local function readLoadouts()
-	local ok, data = pcall(function()
-		return HttpService:JSONDecode(player:GetAttribute("LoadoutJSON") or "{}")
-	end)
-	loadouts = ok and typeof(data) == "table" and data or {}
-end
-
-local function currentWeapon()
-	local weaponId = player:GetAttribute("Weapon")
-	if not CombatData.Weapons[weaponId] then
-		weaponId = CombatData.DefaultWeapon
-	end
-	return weaponId, CombatData.Weapons[weaponId]
-end
-
-local function keyOf(weaponId, skillId)
-	local weaponKeys = loadouts[weaponId]
-	local key = weaponKeys and weaponKeys[skillId]
-	return key or nil
-end
-
--- Interface
-local gui = Instance.new("ScreenGui")
-gui.Name = "CombatGui"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
-
-local DARK = Color3.fromRGB(25, 25, 30)
-
-local statusLabel = Instance.new("TextLabel")
-statusLabel.Size = UDim2.new(0, 360, 0, 22)
-statusLabel.Position = UDim2.new(0, 10, 1, -185)
-statusLabel.BackgroundColor3 = DARK
-statusLabel.BackgroundTransparency = 0.3
-statusLabel.TextColor3 = Color3.new(1, 1, 1)
-statusLabel.Font = Enum.Font.GothamMedium
-statusLabel.TextSize = 14
-statusLabel.Parent = gui
-
-local hotbar = Instance.new("Frame")
-hotbar.Size = UDim2.new(0, 400, 0, 64)
-hotbar.Position = UDim2.new(0, 10, 1, -155)
-hotbar.BackgroundTransparency = 1
-hotbar.Parent = gui
-
-local hotbarLayout = Instance.new("UIListLayout")
-hotbarLayout.FillDirection = Enum.FillDirection.Horizontal
-hotbarLayout.Padding = UDim.new(0, 6)
-hotbarLayout.Parent = hotbar
-
-local slotOverlays = {} -- skillId -> voile de cooldown
-
-local function rebuildHotbar()
-	for _, child in ipairs(hotbar:GetChildren()) do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-	slotOverlays = {}
-
-	local weaponId, weapon = currentWeapon()
-	for _, skill in ipairs(weapon.skills) do
-		local key = keyOf(weaponId, skill.id)
-		if key then -- un skill sans touche n'apparaît pas : il est désactivé
-			local slot = Instance.new("Frame")
-			slot.Size = UDim2.fromOffset(64, 64)
-			slot.BackgroundColor3 = DARK
-			slot.BackgroundTransparency = 0.2
-			slot.Parent = hotbar
-
-			local keyText = Instance.new("TextLabel")
-			keyText.Size = UDim2.new(1, 0, 0, 18)
-			keyText.BackgroundTransparency = 1
-			keyText.Text = keyLabel(key)
-			keyText.TextColor3 = Color3.fromRGB(255, 220, 100)
-			keyText.Font = Enum.Font.GothamBold
-			keyText.TextSize = 14
-			keyText.Parent = slot
-
-			local nameText = Instance.new("TextLabel")
-			nameText.Position = UDim2.new(0, 0, 0, 18)
-			nameText.Size = UDim2.new(1, 0, 1, -18)
-			nameText.BackgroundTransparency = 1
-			nameText.Text = skill.name
-			nameText.TextColor3 = Color3.new(1, 1, 1)
-			nameText.Font = Enum.Font.Gotham
-			nameText.TextSize = 12
-			nameText.TextWrapped = true
-			nameText.Parent = slot
-
-			local overlay = Instance.new("Frame")
-			overlay.AnchorPoint = Vector2.new(0, 1)
-			overlay.Position = UDim2.fromScale(0, 1)
-			overlay.Size = UDim2.fromScale(1, 0)
-			overlay.BackgroundColor3 = Color3.new(0, 0, 0)
-			overlay.BackgroundTransparency = 0.35
-			overlay.BorderSizePixel = 0
-			overlay.ZIndex = 2
-			overlay.Parent = slot
-
-			slotOverlays[skill.id] = overlay
-		end
-	end
-end
-
--- Panneau de réglages
-local panel = Instance.new("Frame")
-panel.Size = UDim2.new(0, 330, 0, 0)
-panel.AutomaticSize = Enum.AutomaticSize.Y
-panel.Position = UDim2.new(0.5, -165, 0.5, -160)
-panel.BackgroundColor3 = DARK
-panel.BackgroundTransparency = 0.1
-panel.Visible = false
-panel.Parent = gui
-
-local panelPadding = Instance.new("UIPadding")
-panelPadding.PaddingTop = UDim.new(0, 10)
-panelPadding.PaddingBottom = UDim.new(0, 10)
-panelPadding.PaddingLeft = UDim.new(0, 10)
-panelPadding.PaddingRight = UDim.new(0, 10)
-panelPadding.Parent = panel
-
-local panelLayout = Instance.new("UIListLayout")
-panelLayout.Padding = UDim.new(0, 6)
-panelLayout.SortOrder = Enum.SortOrder.LayoutOrder
-panelLayout.Parent = panel
-
-local function refreshStatus()
-	local _, weapon = currentWeapon()
-	statusLabel.Text = string.format(
-		"%s | Auto-combat : %s | Coups rapides : %s",
-		weapon.name,
-		player:GetAttribute("AutoCombat") ~= false and "ON" or "OFF",
-		player:GetAttribute("FastHit") == true and "ON" or "OFF"
-	)
-end
-
-local function rebuildPanel()
-	for _, child in ipairs(panel:GetChildren()) do
-		if child:IsA("GuiObject") then
-			child:Destroy()
-		end
-	end
-
-	local order = 0
-	local function nextOrder()
-		order += 1
-		return order
-	end
-
-	local function makeText(text, height, size)
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.new(1, 0, 0, height)
-		label.BackgroundTransparency = 1
-		label.Text = text
-		label.TextColor3 = Color3.new(1, 1, 1)
-		label.Font = Enum.Font.GothamMedium
-		label.TextSize = size
-		label.TextWrapped = true
-		label.LayoutOrder = nextOrder()
-		label.Parent = panel
-		return label
-	end
-
-	local function makeButton(text, onClick)
-		local button = Instance.new("TextButton")
-		button.Size = UDim2.new(1, 0, 0, 30)
-		button.BackgroundColor3 = Color3.fromRGB(55, 55, 65)
-		button.TextColor3 = Color3.new(1, 1, 1)
-		button.Font = Enum.Font.GothamMedium
-		button.TextSize = 14
-		button.Text = text
-		button.LayoutOrder = nextOrder()
-		button.Parent = panel
-		button.Activated:Connect(onClick)
-		return button
-	end
-
-	local weaponId, weapon = currentWeapon()
-
-	makeText("Compétences - " .. weapon.name, 24, 18)
-
-	makeButton("Changer d'arme (Q)", function()
-		swapWeaponRemote:FireServer()
-	end)
-
-	for _, skill in ipairs(weapon.skills) do
-		local row = Instance.new("Frame")
-		row.Size = UDim2.new(1, 0, 0, 30)
-		row.BackgroundTransparency = 1
-		row.LayoutOrder = nextOrder()
-		row.Parent = panel
-
-		local name = Instance.new("TextLabel")
-		name.Size = UDim2.new(0.55, 0, 1, 0)
-		name.BackgroundTransparency = 1
-		name.Text = skill.name
-		name.TextXAlignment = Enum.TextXAlignment.Left
-		name.TextColor3 = Color3.new(1, 1, 1)
-		name.Font = Enum.Font.Gotham
-		name.TextSize = 14
-		name.Parent = row
-
-		local key = keyOf(weaponId, skill.id)
-		local keyButton = Instance.new("TextButton")
-		keyButton.Position = UDim2.new(0.55, 4, 0, 0)
-		keyButton.Size = UDim2.new(0.45, -4, 1, 0)
-		keyButton.BackgroundColor3 = binding == skill.id and Color3.fromRGB(120, 90, 20) or Color3.fromRGB(55, 55, 65)
-		keyButton.TextColor3 = key and Color3.fromRGB(255, 220, 100) or Color3.fromRGB(160, 160, 160)
-		keyButton.Font = Enum.Font.GothamBold
-		keyButton.TextSize = 13
-		keyButton.Text = binding == skill.id and "Appuie sur une touche..." or (key and keyLabel(key) or "Désactivé")
-		keyButton.Parent = row
-
-		keyButton.Activated:Connect(function()
-			binding = skill.id
-			hint = "Appuie sur la nouvelle touche. Retour arrière = désactiver ce skill."
-			rebuildPanel()
 		end)
 	end
-
-	makeButton(
-		"Coups rapides (C) : " .. (player:GetAttribute("FastHit") == true and "ON" or "OFF"),
-		function() toggleFastHitRemote:FireServer() end
-	)
-	makeButton(
-		"Auto-combat (V) : " .. (player:GetAttribute("AutoCombat") ~= false and "ON" or "OFF"),
-		function() toggleAutoCombatRemote:FireServer() end
-	)
-
-	makeText(hint, 48, 12)
 end
 
-local function refresh()
-	readLoadouts()
-	rebuildHotbar()
-	refreshStatus()
-	if panel.Visible then
-		rebuildPanel()
+local held
+local function releaseTool(inputObject)
+	if not held or (inputObject and held.input ~= inputObject) then return end
+	local previous = held
+	held = nil
+	if type(previous.release) == "function" then
+		local ok, err = pcall(previous.release, previous.character, previous.tool)
+		if not ok then warn("Relâchement de l’action : ", err) end
 	end
 end
-
-for _, attribute in ipairs({ "Weapon", "LoadoutJSON", "AutoCombat", "FastHit" }) do
-	player:GetAttributeChangedSignal(attribute):Connect(refresh)
-end
-refresh()
-
--- Cooldown visuel des skills
-skillUsedRemote.OnClientEvent:Connect(function(skillId, duration)
-	local overlay = slotOverlays[skillId]
-	if overlay then
-		overlay.Size = UDim2.fromScale(1, 1)
-		TweenService:Create(overlay, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
-			Size = UDim2.fromScale(1, 0),
-		}):Play()
+local function beginPress(inputObject, character, tool)
+	local press = config.combatInput.press
+	if held or type(press) ~= "function" then return false end
+	held = {input = inputObject, character = character, tool = tool, release = config.combatInput.release}
+	local ok, err = pcall(press, character, tool)
+	if ok and err == false then held = nil return false end
+	if not ok then
+		releaseTool(inputObject)
+		warn("Appui de l’action : ", err)
 	end
-end)
+	return ok
+end
 
--- Touches
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if input.UserInputType ~= Enum.UserInputType.Keyboard then return end
-
-	-- Choix de la touche d'un skill (prioritaire sur tout le reste)
-	if binding then
-		local skillId = binding
-		binding = nil
-		local weaponId = currentWeapon()
-
-		if input.KeyCode == Enum.KeyCode.Backspace or input.KeyCode == Enum.KeyCode.Escape then
-			setSkillKeyRemote:FireServer(weaponId, skillId, nil)
-			hint = "Skill désactivé : il ne sera plus utilisé."
-		elseif CombatData.IsReserved(input.KeyCode.Name) then
-			hint = "La touche " .. keyLabel(input.KeyCode.Name) .. " est déjà utilisée ailleurs. Choisis-en une autre."
-		else
-			setSkillKeyRemote:FireServer(weaponId, skillId, input.KeyCode.Name)
-			hint = "Touche enregistrée."
+local actions = {}
+actions["Repère"] = function(target)
+	if marker and marker.Adornee == target.model then return false end
+	clearMarker()
+	marker = Instance.new("Highlight")
+	marker.DepthMode = Enum.HighlightDepthMode.Occluded
+	marker.Adornee = target.model
+	marker.Parent = panel
+	return true
+end
+function actions.Marche(target, root, h)
+	if h.Sit or h.PlatformStand or root.Anchored or not follow or settled or target.distance <= target.stopDistance then return false end
+	local now = os.clock()
+	local shifted = route and (target.part.Position - route.origin).Magnitude >= config.targetReplan
+	if (not route or shifted) and not pendingJob and now >= retryAt then
+		local velocity = target.part.AssemblyLinearVelocity
+		local lead = Vector3.new(velocity.X, 0, velocity.Z) * config.prediction
+		if lead.Magnitude > 4 then lead = lead.Unit * 4 end
+		local origin = target.part.Position
+		local aim = origin + lead
+		local offset = aim - root.Position
+		if offset.Magnitude < 0.01 then return false end
+		local goal = aim - offset.Unit * math.max(0, target.stopDistance - 1)
+		local path = navigation:CreatePath(config.path)
+		local token, start = generation, root.Position
+		pendingJob = true
+		if not route then navText = "Calcul du trajet" end
+		task.spawn(function()
+			local ok = pcall(function() path:ComputeAsync(start, goal) end)
+			pendingJob = false
+			if token ~= generation or not active or not follow or selected ~= target.model
+				or not target.part:IsDescendantOf(workspace) or h.Health <= 0 then
+				path:Destroy()
+				return
+			end
+			if not ok or path.Status ~= Enum.PathStatus.Success then
+				path:Destroy()
+				retryAt = os.clock() + config.retrySeconds
+				navText = "Recalcul en attente"
+				return
+			end
+			clearRoute()
+			local current = {path = path, origin = origin, points = path:GetWaypoints(), index = 2}
+			while current.index < #current.points do
+				local prev = current.points[current.index - 1].Position
+				local wp = current.points[current.index]
+				local segment = Vector3.new(wp.Position.X-prev.X, 0, wp.Position.Z-prev.Z)
+				local delta = root.Position - wp.Position
+				if wp.Action == Enum.PathWaypointAction.Jump or segment:Dot(delta) < 0
+					or Vector2.new(delta.X, delta.Z).Magnitude > 4 or math.abs(delta.Y) > 5 then break end
+				current.index += 1
+			end
+			route = current
+			retryAt = os.clock() + config.replanInterval
+			current.blocked = path.Blocked:Connect(function(i)
+				if route == current and i >= current.index then
+					stopWalking()
+					retryAt = 0
+					navText = "Obstacle • recalcul"
+				end
+			end)
+		end)
+	end
+	if not route then return false end
+	local point = route.points[route.index]
+	if not point then
+		clearRoute()
+		navText = "Ajustement du trajet"
+		return false
+	end
+	local delta = root.Position - point.Position
+	local horizontal = Vector2.new(delta.X, delta.Z).Magnitude
+	if horizontal <= 1.8 and math.abs(delta.Y) <= h.HipHeight + root.Size.Y / 2 + 1.5 then
+		route.index += 1
+		route.sent = nil
+		return false
+	end
+	if route.sent then
+		if now - route.sent > config.waypointTimeout then
+			stopWalking()
+			retryAt = now + config.retrySeconds
+			navText = "Passage bloqué • recalcul"
 		end
+		return false
+	end
+	if point.Action == Enum.PathWaypointAction.Jump then h.Jump = true end
+	h:MoveTo(point.Position)
+	moving = h
+	route.sent = now
+	navText = string.format("Trajet %d/%d", route.index, #route.points)
+	return true
+end
 
-		rebuildPanel()
+-- Le serveur du projet choisit et valide chaque coup automatique.
+local function endpoint(path)
+	local remote = resolve(replicated, path)
+	return if remote and remote:IsA("RemoteEvent") then remote else nil
+end
+local function setAuto(enabled)
+	local remote = endpoint(config.autoRemote)
+	if remote then remote:FireServer(enabled) end
+end
+local customPress = type(config.combatInput.press) == "function"
+if not customPress then
+	config.combatInput.press = function()
+		local remote = endpoint(config.manualRemote)
+		if not remote or not selected or stat("ready") == true then return false end
+		remote:FireServer(selected)
+		return true
+	end
+end
+
+local function resetTarget()
+	retryAt = 0
+	selected = nil
+	navText = ""
+	clearMarker()
+	stopWalking()
+	settled = false
+end
+
+local function showAvailability(available)
+	if not scan or not followButton or not toolButton then return end
+	local returning = stat("ready") == true
+	local name = if returning then "givers" else "enemies"
+	local suffix = if #(config.world[name] or {}) == 0 then "config.world." .. name .. " à renseigner" else "dossier " .. name .. " absent"
+	scan.Interactable = available
+	followButton.Interactable = available
+	scan.Text = "Cible suivante • " .. (if available then config.scan.Name else suffix)
+	followButton.Text = (if follow then "Marche ON" else "Marche OFF") .. " • " .. (if available then config.followKey.Name else suffix)
+	combatEnabled = player:GetAttribute("AutoCombat") == true
+	toolButton.Interactable = available and not returning and selected ~= nil and (customPress or endpoint(config.manualRemote) ~= nil)
+	toolButton.Text = if toolButton.Interactable then "Attaque manuelle • " .. config.toolKey.Name else "Attaque • cible ou serveur indisponible"
+	combatButton.Interactable = endpoint(config.autoRemote) ~= nil and (combatEnabled or (available and not returning))
+	combatButton.Text = if combatEnabled then "Combat auto ON • arrêter" else "Combat auto OFF"
+end
+
+local function tickSession(cycle)
+	local available = mapConfigured()
+	showAvailability(available)
+	if not available and follow then
+		follow = false
+		stopWalking()
+		showAvailability(false)
+	end
+	refresh()
+	syncRemote()
+	local root = player.Character and player.Character:FindFirstChild(config.rootName)
+	local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	if not root or not root:IsA("BasePart") or not h or h.Health <= 0 or not root:IsDescendantOf(workspace) then
+		resetTarget()
+		if result then result.Text = "En attente du personnage" end
 		return
 	end
-
-	if gameProcessed then return end
-
-	if input.KeyCode == Enum.KeyCode.K then
-		panel.Visible = not panel.Visible
-		if panel.Visible then
-			rebuildPanel()
-		end
-
-	elseif input.KeyCode == Enum.KeyCode.Q then
-		swapWeaponRemote:FireServer()
-
-	elseif input.KeyCode == Enum.KeyCode.C then
-		toggleFastHitRemote:FireServer()
-
-	elseif input.KeyCode == Enum.KeyCode.V then
-		toggleAutoCombatRemote:FireServer()
-
-	else
-		-- Lancer un skill à la main avec sa touche
-		local weaponId, weapon = currentWeapon()
-		for _, skill in ipairs(weapon.skills) do
-			if keyOf(weaponId, skill.id) == input.KeyCode.Name then
-				castSkillRemote:FireServer(skill.id)
-			end
+	local list, emptyText = candidates(root, stat("ready") == true)
+	local index = 1
+	for i, entry in ipairs(list) do
+		if entry.model == selected then
+			index = if cycle then i % #list + 1 else i
+			break
 		end
 	end
-end)
-]====]})
-table.insert(sources, {game:GetService("StarterPlayer"):WaitForChild("StarterPlayerScripts"), "LocalScript", "QuestClient", [====[
-local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local UserInputService = game:GetService("UserInputService")
-
-local player = Players.LocalPlayer
-local questUpdate = ReplicatedStorage:WaitForChild("QuestUpdate")
-local scanMobs = ReplicatedStorage:WaitForChild("ScanMobs")
-
-local SCAN_KEY = Enum.KeyCode.R
-local SCAN_COOLDOWN = 3
-local lastScan = 0
-
--- Interface simple créée par code
-local gui = Instance.new("ScreenGui")
-gui.Name = "QuestGui"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
-
-local function makeLabel(position, size)
-	local label = Instance.new("TextLabel")
-	label.Position = position
-	label.Size = size
-	label.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
-	label.BackgroundTransparency = 0.3
-	label.TextColor3 = Color3.new(1, 1, 1)
-	label.TextScaled = true
-	label.Font = Enum.Font.GothamMedium
-	label.Parent = gui
-	return label
+	local target = list[index]
+	if not target then
+		resetTarget()
+		if result then result.Text = emptyText end
+		return
+	end
+	if selected ~= target.model then resetTarget() end
+	selected = target.model
+	local positioning = config.combatPositioning
+	target.stopDistance = config.stopDistance
+	if combatEnabled and not target.returning and positioning and positioning.enabled and positioning.mode == "moveTo" then
+		local distance = positioning.stopDistance
+		if type(distance) == "number" and distance > 0 and distance < math.huge then
+			target.stopDistance = distance
+		end
+	end
+	if target.distance <= target.stopDistance then
+		settled = true
+	elseif target.distance > target.stopDistance + config.resumeMargin then
+		settled = false
+	end
+	if settled or not follow or h.Sit or h.PlatformStand or root.Anchored then stopWalking() end
+	local now = os.clock()
+	for _, action in ipairs(configured) do
+		local id = action.id
+		if disabled[id] or now < (readyAt[id] or 0) then continue end
+		if not active or h.Health <= 0 or not target.part:IsDescendantOf(workspace) then break end
+		local fn = actions[id]
+		if type(fn) ~= "function" then
+			disabled[id] = true
+			warn("Action ignorée, vérifier la configuration : ", id)
+			continue
+		end
+		local ok, used = pcall(fn, target, root, h)
+		if not ok then
+			disabled[id] = true
+			stopWalking()
+			warn("Action suspendue : ", id, used)
+		elseif used == true then
+			readyAt[id] = now + action.delay
+			break
+		end
+	end
+	if not result then return end
+	local timers, skills = {}, {}
+	for _, action in ipairs(configured) do
+		if disabled[action.id] then table.insert(timers, tostring(action.id) .. " suspendue") continue end
+		table.insert(timers, string.format("%s %.1fs", action.id, math.max(0, (readyAt[action.id] or 0) - now)))
+	end
+	for id, expiry in pairs(skillEnds) do
+		if expiry > now then table.insert(skills, string.format("%s %.1fs", id, expiry-now))
+		else skillEnds[id] = nil end
+	end
+	table.sort(skills)
+	result.Text = string.format("%s • %.0f studs • %d/%d\n%s\nCompétences : %s", selected.Name, target.distance, index, #list,
+		table.concat(timers, " / "), if #skills > 0 then table.concat(skills, ", ") elseif boundRemote then "aucun délai annoncé" else "signal indisponible")
+	if follow then result.Text ..= "\n" .. (if settled then "Distance d’arrêt atteinte" else navText) end
 end
 
-local questLabel = makeLabel(UDim2.new(0, 10, 0.4, 0), UDim2.new(0, 280, 0, 40))
-questLabel.Text = "Aucune quête active"
-
-local scanLabel = makeLabel(UDim2.new(0, 10, 0.4, 50), UDim2.new(0, 280, 0, 100))
-scanLabel.TextScaled = false
-scanLabel.TextSize = 16
-scanLabel.TextYAlignment = Enum.TextYAlignment.Top
-scanLabel.Visible = false
-
-questUpdate.OnClientEvent:Connect(function(text)
-	questLabel.Text = text
-end)
-questUpdate:FireServer() -- "je suis prêt"
-
--- Scanner : touche R
-local function scan()
-	if os.clock() - lastScan < SCAN_COOLDOWN then return end
-	lastScan = os.clock()
-
-	local results = scanMobs:InvokeServer()
-
-	if #results == 0 then
-		scanLabel.Text = "Scan : aucun mob à proximité"
-	else
-		local lines = { "Scan : " .. #results .. " mob(s)" }
-		for i, mob in ipairs(results) do
-			if i > 5 then break end
-			table.insert(lines, string.format("%s - %d PV - %d m", mob.name, mob.health, mob.distance))
-		end
-		scanLabel.Text = table.concat(lines, "\n")
-
-		-- Surbrillance rouge pendant 5 secondes
-		for _, mob in ipairs(results) do
-			if mob.model and mob.model.Parent then
-				local highlight = Instance.new("Highlight")
-				highlight.FillColor = Color3.fromRGB(255, 60, 60)
-				highlight.Parent = mob.model
-				task.delay(5, function()
-					highlight:Destroy()
-				end)
-			end
-		end
+local function applyVisibility()
+	toggle.Text = string.format("Suivi %s • %s", if active then "ON" else "OFF", config.toggle.Name)
+	toggle.Text ..= " • " .. config.profileLabel
+	hideButton.Text = (if hidden then "Afficher" else "Masquer") .. " • " .. config.hideKey.Name
+	hideButton.Visible = active
+	toggle.Size = if active then UDim2.new(0.66, -3, 1, 0) else UDim2.fromScale(1, 1)
+	if not panel then return end
+	panel.Visible = active and not hidden
+	windowLimit.MaxSize = Vector2.new(384, if folded then 48 else 490)
+	body.Visible = not folded
+	foldButton.Text = (if folded then "Déplier" else "Replier") .. " • " .. config.foldKey.Name
+	foldButton.Visible = active
+	for _, obj in {status, scan, result, followButton, toolButton, combatButton, guide, levelBox} do
+		if obj then obj.Visible = active and not folded end
 	end
+	showAvailability(mapConfigured())
+	updateBodyCanvas()
+end
 
-	scanLabel.Visible = true
-	task.delay(5, function()
-		scanLabel.Visible = false
+local function useTool(inputObject)
+	local press = config.combatInput.press
+	if held or not toolButton or not toolButton.Interactable or type(press) ~= "function" then return end
+	local character = player.Character
+	local h = character and character:FindFirstChildOfClass("Humanoid")
+	if not h or h.Health <= 0 then
+		if toolButton then toolButton.Text = "Personnage indisponible" end
+		return
+	end
+	local tool = character:FindFirstChildOfClass("Tool")
+	local ok = beginPress(inputObject, character, tool)
+	if active and toolButton then
+		toolButton.Text = if ok then "Appui transmis • " .. config.toolKey.Name else "Action indisponible"
+	end
+end
+local function stop()
+	setAuto(false)
+	active, follow, hidden, combatEnabled = false, false, false, false
+	releaseTool()
+	disconnect(session)
+	if remoteConnection then remoteConnection:Disconnect() end
+	boundRemote, remoteConnection = nil, nil
+	resetTarget()
+	table.clear(skillEnds)
+	table.clear(disabled)
+	local previousPanel = panel
+	panel, levelBox, guide = nil, nil, nil
+	body, windowLimit = nil, nil
+	status, scan, result = nil, nil, nil
+	followButton, foldButton, toolButton, combatButton = nil, nil, nil, nil
+	if previousPanel then previousPanel:Destroy() end
+	applyVisibility()
+end
+
+local function update(cycle)
+	local ok, err = pcall(tickSession, cycle)
+	if not ok then
+		stop()
+		toggle.Text = "Suivi arrêté • Vérifier la configuration"
+		warn("Suivi combat/quêtes : ", err)
+	end
+end
+
+local function switchFollow()
+	if not mapConfigured() then return end
+	follow = not follow
+	if not follow then stopWalking() end
+	applyVisibility()
+end
+local function switchFold()
+	folded = not folded
+	applyVisibility()
+end
+local function switchHidden()
+	if not active then return end
+	hidden = not hidden
+	applyVisibility()
+end
+local function toggleActive()
+	if active then stop() return end
+	hidden = false
+	createPanel()
+	active = true
+	applyVisibility()
+	listen(session, panel.Destroying, function()
+		panel = nil
+		stop()
 	end)
+	listen(session, levelBox.FocusLost, function()
+		local text = levelBox.Text
+		local value = tonumber(text)
+		if text == "" then manualLevel = nil
+		elseif value and value >= 1 and value < math.huge and value == math.floor(value) then manualLevel = value
+		else levelBox.PlaceholderText = "Niveau entier positif requis" end
+		levelBox.Text = manualLevel and tostring(manualLevel) or ""
+		refresh()
+	end)
+	listen(session, toolButton.InputBegan, function(pointer)
+		if pointer.UserInputType == Enum.UserInputType.MouseButton1 or pointer.UserInputType == Enum.UserInputType.Touch then useTool(pointer) end
+	end)
+	listen(session, Input.InputEnded, releaseTool)
+	listen(session, Input.WindowFocusReleased, releaseTool)
+	listen(session, combatButton.Activated, function()
+		if not combatButton.Interactable then return end
+		setAuto(not (player:GetAttribute("AutoCombat") == true))
+		showAvailability(mapConfigured())
+	end)
+	listen(session, scan.Activated, function() update(true) end)
+	listen(session, followButton.Activated, switchFollow)
+	listen(session, foldButton.Activated, switchFold)
+	listen(session, player.CharacterRemoving, function() combatEnabled = false releaseTool() resetTarget() end)
+	listen(session, player.CharacterAdded, resetTarget)
+	local elapsed = 0
+	listen(session, RunService.Heartbeat, function(dt)
+		elapsed += dt
+		if elapsed >= math.max(0.1, config.tickSeconds) then
+			elapsed = 0
+			update(false)
+		end
+	end)
+	update(false)
 end
 
-UserInputService.InputBegan:Connect(function(input, gameProcessed)
-	if gameProcessed then return end
-	if input.KeyCode == SCAN_KEY then
-		scan()
+listen(connections, toggle.Activated, toggleActive)
+listen(connections, hideButton.Activated, switchHidden)
+listen(connections, Input.InputBegan, function(key, consumed)
+	if consumed or Input:GetFocusedTextBox() then return end
+	if key.KeyCode == config.toggle then toggleActive()
+	elseif active and key.KeyCode == config.hideKey then switchHidden()
+	elseif active and key.KeyCode == config.toolKey then useTool(key)
+	elseif active and key.KeyCode == config.followKey then switchFollow()
+	elseif active and key.KeyCode == config.foldKey then switchFold()
+	elseif active and mapConfigured() and key.KeyCode == config.scan then update(true) end
+end)
+
+-- Les contrôles du panneau et les compétences ne partagent pas de raccourcis.
+local reserved = {}
+for _, key in {config.toggle, config.hideKey, config.foldKey, config.scan, config.followKey, config.toolKey} do
+	reserved[key] = true
+end
+local manualSkills, registeredIds = {}, {}
+for _, skill in ipairs(config.skills) do
+	if type(skill) == "table" and skill.enabled then
+		if type(skill.id) == "string" and skill.id ~= "" and not registeredIds[skill.id]
+			and typeof(skill.key) == "EnumItem" and skill.key.EnumType == Enum.KeyCode
+			and skill.key ~= Enum.KeyCode.Unknown and not reserved[skill.key]
+			and type(skill.delay) == "number" and skill.delay >= 0 and skill.delay < math.huge
+			and type(skill.run) == "function" then
+			manualSkills[skill.key] = skill
+			reserved[skill.key], registeredIds[skill.id] = true, true
+		else
+			warn(logTag, "Compétence ignorée : configuration incomplète ou raccourci en conflit", skill.id)
+		end
+	end
+end
+local localEnds = {}
+listen(connections, Input.InputBegan, function(input, consumed)
+	if not active or consumed or Input:GetFocusedTextBox() or held then return end
+	local skill = manualSkills[input.KeyCode]
+	if not skill then return end
+	local now = os.clock()
+	if now < math.max(localEnds[skill.id] or 0, skillEnds[skill.id] or 0) then return end
+	local character = player.Character
+	local h = character and character:FindFirstChildOfClass("Humanoid")
+	if not h or h.Health <= 0 then return end
+	local ok, used = pcall(skill.run, character, character:FindFirstChildOfClass("Tool"))
+	if not ok then
+		warn(logTag, "Compétence : ", skill.id, used)
+	elseif used ~= false then
+		localEnds[skill.id] = now + skill.delay
 	end
 end)
 
-ReplicatedStorage:WaitForChild("QuestDialogue").OnClientEvent:Connect(function(head, message)
- if head and head.Parent then game:GetService("TextChatService"):DisplayBubble(head, message) end
-end)
-
-local progressLabel = makeLabel(UDim2.new(0, 10, 0.4, -42), UDim2.fromOffset(280, 38))
-local yen = player:WaitForChild("leaderstats"):WaitForChild("Yen")
-local function refreshProgress()
- progressLabel.Text = string.format("Niv. %d  •  XP %d  •  %d ¥", player:GetAttribute("Level") or 1, player:GetAttribute("XP") or 0, yen.Value)
+local disposed = false
+local function cleanup()
+	if disposed then return end
+	disposed = true
+	disconnect(connections)
+	stop()
 end
-for _, attr in {"Level", "XP"} do player:GetAttributeChangedSignal(attr):Connect(refreshProgress) end
-yen.Changed:Connect(refreshProgress)
-refreshProgress()
+listen(connections, gui.Destroying, cleanup)
+listen(connections, script.Destroying, function() cleanup() gui:Destroy() end)
 
--- Guidage local des trois étapes : prendre, combattre, rendre.
-local quests = require(ReplicatedStorage:WaitForChild("QuestData"))
-local targetIdentity = require(ReplicatedStorage:WaitForChild("TargetIdentity"))
-local mobs = workspace:WaitForChild("Mobs")
-local givers = workspace:WaitForChild("QuestNPCs")
-local guide = makeLabel(UDim2.new(0, 10, 0.4, -102), UDim2.fromOffset(280, 56))
-guide.TextWrapped = true
-guide.TextSize = 15
-guide.TextScaled = false
-local marker = Instance.new("BillboardGui")
-marker.Name = "QuestMarker"
-marker.AlwaysOnTop = true
-marker.Size = UDim2.fromOffset(160, 30)
-marker.StudsOffset = Vector3.new(0, 5, 0)
-marker.Parent = gui
-local caption = Instance.new("TextLabel")
-caption.Size = UDim2.fromScale(1, 1)
-caption.BackgroundTransparency = 0.2
-caption.BackgroundColor3 = Color3.fromRGB(28, 35, 42)
-caption.TextColor3 = Color3.fromRGB(255, 223, 126)
-caption.Parent = marker
-
-local function nearest(root, questId, target, hunting)
-	local selected, best = nil, math.huge
-	local folder = if hunting then mobs else givers
-	for _, model in folder:GetChildren() do
-		local part = model:FindFirstChild("HumanoidRootPart")
-		local matches = model:GetAttribute("QuestId") == questId
-		if hunting then
-			local health = model:FindFirstChildOfClass("Humanoid")
-			matches = health ~= nil and health.Health > 0 and targetIdentity(model) == target
-		end
-		if matches and part and part:IsA("BasePart") then
-			local distance = (root.Position - part.Position).Magnitude
-			if distance < best then
-				selected, best = part, distance
-			end
-		end
-	end
-	return selected, best
+local started, startupError = pcall(toggleActive)
+if not started then
+	stop()
+	toggle.Text = config.profileLabel .. " • erreur de démarrage (Sortie)"
+	warn(logTag, startupError)
+elseif active then
+	print(logTag, "Panneau ouvert.")
 end
-
-local farmRemote = ReplicatedStorage:WaitForChild("StudioQuestFarm")
-local farmButton = Instance.new("TextButton")
-farmButton.Position = UDim2.new(0, 10, 0.4, -138)
-farmButton.Size = UDim2.fromOffset(280, 32)
-farmButton.TextSize = 14
-farmButton.Parent = gui
-local nextMode = {Off = "XP", XP = "Yen", Yen = "Off"}
-farmButton.Activated:Connect(function()
-	farmRemote:FireServer(nextMode[player:GetAttribute("FarmMode") or "Off"])
-end)
-
-while gui.Parent do
-	local mode = player:GetAttribute("FarmMode") or "Off"
-	local rate = player:GetAttribute("FarmRate")
-	farmButton.Text = if mode == "Off" then "Farm arrêté • Activer XP/min" else
-		string.format("Farm %s • %s • Changer", mode, if rate then rate .. "/min" else "étalonnage")
-
-	local active = player:GetAttribute("ActiveQuestId")
-	local id = active or player:GetAttribute("BestQuestId")
-	local quest = quests[id]
-	local root = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-	marker.Enabled = false
-	if root and quest then
-		local ready = player:GetAttribute("QuestReady") == true
-		local hunting = active ~= nil and not ready
-		local action = if hunting then "Combattre" elseif ready then "Rendre la quête" else "Prendre la quête"
-		local part, distance = nearest(root, id, quest.target, hunting)
-		local location = if part then math.round(distance) .. " studs" else "Aucune cible visible"
-		guide.Text = string.format("%s • %s • %s\nRécompense : %d ¥ et %d XP", action, quest.target, location, quest.reward, quest.xp)
-		if part then
-			marker.Adornee = part
-			caption.Text = action
-			marker.Enabled = true
-		end
-	else
-		guide.Text = "En attente du personnage ou d’une quête accessible"
-	end
-	task.wait(0.5)
-end
-]====]})
-for _, entry in ipairs(sources) do
-    assert(not entry[1]:FindFirstChild(entry[3]), "Installation interrompue : "..entry[3].." existe déjà.")
-end
-for _, entry in ipairs(sources) do
-    local scriptObject = Instance.new(entry[2])
-    scriptObject.Name = entry[3]
-    scriptObject.Source = entry[4]
-    scriptObject.Parent = entry[1]
-end
-print("V3 installée. Clique sur Jouer, puis sur Farm.")
-]=====]
