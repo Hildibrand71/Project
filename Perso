@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v8 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v9 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local VIM=game:GetService("VirtualInputManager")
@@ -28,10 +28,10 @@ end
 local good,msg=xpcall(function()
 
 local AC=Color3.fromRGB(78,168,255)
-local S={Farm=false,Atk=false,RealClick=false,Equip=true,Cam=true,Skill=false,Aura=false,Bring=false,BringAll=false,
- IK=false,HF=true,Hard=true,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,
+local S={Farm=false,Atk=false,Equip=true,Cam=false,Skill=false,Aura=false,Bring=false,BringAll=false,
+ IK=false,HF=true,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,
  Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,
- FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=900,Hits=8,Off=6,Hgt=1,FS=90,
+ FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=400,Hits=8,Off=6,Hgt=1,FS=90,
  AtkMs=160,BringR=150,BringMax=10,BringMs=800,Keys="1,2,3,4"}
 local pt,fb,M,TABS={},nil,nil,{}
 local API={}
@@ -55,7 +55,6 @@ STEP="helpers"
 local function R() local c=LP.Character return c and c:FindFirstChild("HumanoidRootPart") end
 local function H() local c=LP.Character return c and c:FindFirstChildOfClass("Humanoid") end
 local function T() local c=LP.Character return c and c:FindFirstChildOfClass("Tool") end
-
 local pin,pu=nil,0
 RS.RenderStepped:Connect(function()
  if not ok() then return end
@@ -86,20 +85,30 @@ local function faceTo(r,pos)
  return CFrame.lookAt(d,Vector3.new(pos.X,d.Y,pos.Z))
 end
 
--- clic moteur au centre de la vue
-local function clickCenter()
+-- clic projeté sur la position écran du mob
+local function clickAt(worldPos)
  local cam=workspace.CurrentCamera
- if not cam then return end
+ if not cam then return false end
+ local sp,vis=cam:WorldToViewportPoint(worldPos)
  local vp=cam.ViewportSize
- local x=math.floor(vp.X/2)
- local y=math.floor(vp.Y/2)
+ if vis then
+  local x,y=math.floor(sp.X),math.floor(sp.Y)
+  if x>2 and y>2 and x<vp.X-2 and y<vp.Y-2 then
+   pcall(function()
+    VIM:SendMouseButtonEvent(x,y,0,true,game,0)
+    task.wait(.02)
+    VIM:SendMouseButtonEvent(x,y,0,false,game,0)
+   end)
+   return true
+  end
+ end
+ local cx,cy=math.floor(vp.X/2),math.floor(vp.Y/2)
  pcall(function()
-  VIM:SendMouseButtonEvent(x,y,0,true,game,0)
+  VIM:SendMouseButtonEvent(cx,cy,0,true,game,0)
+  task.wait(.02)
+  VIM:SendMouseButtonEvent(cx,cy,0,false,game,0)
  end)
- task.wait(.03)
- pcall(function()
-  VIM:SendMouseButtonEvent(x,y,0,false,game,0)
- end)
+ return false
 end
 
 local function keyPress(code)
@@ -108,15 +117,6 @@ local function keyPress(code)
   task.wait(.02)
   VIM:SendKeyEvent(false,code,false,game)
  end)
-end
-
-local function aimCam(from,to)
- if not S.Cam then return end
- local cam=workspace.CurrentCamera
- if not cam then return end
- local dir=from-to
- if dir.Magnitude<.1 then dir=Vector3.new(0,0,1) end
- cam.CFrame=CFrame.lookAt(from+(-dir.Unit*14)+Vector3.new(0,6,0),to+Vector3.new(0,2,0))
 end
 
 local function tele(cf)
@@ -166,7 +166,6 @@ local function scan()
 end
 task.spawn(function() while ok() do scan() task.wait(1.2) end end)
 
--- filtre avec repli si aucun mob ne correspond
 local function mobs(v,raw)
  local o={}
  local f=S.F:lower()
@@ -198,6 +197,24 @@ local function find(kw)
  for _,m in ipairs(MC) do if m.Name:lower():find(kw,1,true) then return m end end
 end
 
+STEP="kill"
+-- méthode de kill : PV à zéro + sortie de map, trois passes
+local function kill(m)
+ local h=m:FindFirstChildOfClass("Humanoid")
+ local hrp=m:FindFirstChild("HumanoidRootPart")
+ if not h then return end
+ for _=1,3 do
+  if h.Health<=0 then break end
+  if hrp and hrp.Parent then
+   local p=hrp.Position
+   hrp.CFrame=CFrame.new(p.X,p.Y-S.Dep,p.Z)
+  end
+  pcall(function() h.Health=0 end)
+  pcall(function() h:TakeDamage(h.MaxHealth) end)
+  task.wait(.1)
+ end
+end
+
 STEP="combat"
 local lastAtk=0
 local function equip()
@@ -210,14 +227,18 @@ local function equip()
   end
  end
 end
-local function atk()
+local function atk(target)
  local now=os.clock()
  if now-lastAtk < S.AtkMs/1000 then return false end
  lastAtk=now
  if not T() and S.Equip then equip() end
  local t=T()
  if t then pcall(function() t:Activate() end) end
- clickCenter()
+ if target and target.HumanoidRootPart then
+  clickAt(target.HumanoidRootPart.Position)
+ else
+  clickAt((R() and R().Position) or Vector3.zero)
+ end
  if t then
   for _,d in ipairs(t:GetDescendants()) do
    if d:IsA("RemoteEvent") then pcall(function() d:FireServer() end) end
@@ -233,22 +254,6 @@ local function tools()
  return o
 end
 local tr=setmetatable({},{__mode="k"})
-local function under(m)
- local h=m:FindFirstChildOfClass("Humanoid")
- local hrp=m:FindFirstChild("HumanoidRootPart")
- if not h or not hrp then return end
- local p=hrp.Position
- for _=1,3 do
-  if not hrp.Parent then break end
-  hrp.CFrame=CFrame.new(p.X,p.Y-S.Dep,p.Z)
-  task.wait(.1)
- end
- if S.Hard then
-  task.delay(1.2,function()
-   if h.Parent and h.Health>0 then pcall(function() h.Health=0 end) end
-  end)
- end
-end
 local function hit(m)
  if not S.IK then return end
  local h=m:FindFirstChildOfClass("Humanoid")
@@ -258,7 +263,7 @@ local function hit(m)
  e.n+=1
  if e.d then return end
  if ((e.mx-h.Health)/e.mx)*100>=S.Pct or (S.HF and e.n>=S.Hits) then
-  e.d=true under(m)
+  e.d=true kill(m)
  end
 end
 
@@ -272,7 +277,7 @@ task.spawn(function()
      local e=tr[m]
      if e and not e.d and m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<=math.max(S.AR,70) then
       local h=m:FindFirstChildOfClass("Humanoid")
-      if h and h.Health>0 and ((e.mx-h.Health)/e.mx)*100>=S.Pct then e.d=true under(m) end
+      if h and h.Health>0 and ((e.mx-h.Health)/e.mx)*100>=S.Pct then e.d=true kill(m) end
      end
     end
    end
@@ -298,10 +303,15 @@ task.spawn(function()
      else
       pin=cf pu=os.clock()+.35
      end
-     aimCam(dest,mp)
-     if S.Atk then
-      if atk() then hit(m) end
+     if S.Cam then
+      local cam=workspace.CurrentCamera
+      if cam then
+       local d=dest-mp
+       if d.Magnitude<.1 then d=Vector3.new(0,0,1) end
+       cam.CFrame=CFrame.lookAt(dest+(-d.Unit*14)+Vector3.new(0,6,0),mp+Vector3.new(0,2,0))
+      end
      end
+     if S.Atk and atk(m) then hit(m) end
     end
    end
   end
@@ -310,19 +320,11 @@ task.spawn(function()
 end)
 
 task.spawn(function()
- local list={}
  while ok() do
   if S.Skill then
-   list={}
    for k in S.Keys:gmatch("[^,;%s]+") do
     local c=Enum.KeyCode[k]
-    if c then table.insert(list,c) end
-   end
-   if #list>0 then
-    for _,c in ipairs(list) do
-     keyPress(c)
-     task.wait(.12)
-    end
+    if c then keyPress(c) task.wait(.12) end
    end
   end
   task.wait(.5)
@@ -342,10 +344,8 @@ task.spawn(function()
     if #l>0 then
      ai=(ai%#l)+1
      local m=l[ai]
-     local mp=m.HumanoidRootPart.Position
-     r.CFrame=faceTo(r,mp)
-     aimCam(r.Position,mp)
-     if atk() then hit(m) end
+     r.CFrame=faceTo(r,m.HumanoidRootPart.Position)
+     if atk(m) then hit(m) end
     end
    end
   end
@@ -455,19 +455,23 @@ local function ppos(p)
   n=n.Parent
  end
 end
-local function fire(p)
+local function interact(p)
  local pos=ppos(p)
- if pos then tele(CFrame.new(pos+Vector3.new(0,3,0))) task.wait(.3) end
- if fireproximityprompt then
-  pcall(fireproximityprompt,p)
- else
-  pcall(function()
-   p:InputHoldBegin()
-   task.wait((p.HoldDuration or 0)+.15)
-   p:InputHoldEnd()
-  end)
+ if pos then tele(CFrame.new(pos+Vector3.new(0,3,0))) task.wait(.35) end
+ if p:IsA("ProximityPrompt") then
+  if fireproximityprompt then
+   pcall(fireproximityprompt,p)
+  else
+   pcall(function()
+    p:InputHoldBegin()
+    task.wait((p.HoldDuration or 0)+.15)
+    p:InputHoldEnd()
+   end)
+  end
+ elseif p:IsA("ClickDetector") then
+  if fireclickdetector then pcall(fireclickdetector,p) end
  end
- task.wait(.25)
+ task.wait(.3)
 end
 local function prm(w)
  local o={}
@@ -476,6 +480,28 @@ local function prm(w)
    local t=(d.ActionText.." "..d.ObjectText):lower()
    for _,k in ipairs(w) do
     if t:find(k,1,true) then table.insert(o,d) break end
+   end
+  end
+ end
+ return o
+end
+-- PNJ de quête par nom, avec prompts ou ClickDetector
+local function questNPCs()
+ local o={}
+ for _,d in ipairs(workspace:GetDescendants()) do
+  if d:IsA("Model") and d:FindFirstChildOfClass("Humanoid") then
+   local n=d.Name:lower()
+   if n:find("quest") or n:find("mission") or n:find("giver") then
+    local it=nil
+    for _,c in ipairs(d:GetDescendants()) do
+     if c:IsA("ProximityPrompt") then it=c break end
+    end
+    if not it then
+     for _,c in ipairs(d:GetDescendants()) do
+      if c:IsA("ClickDetector") then it=c break end
+     end
+    end
+    if it then table.insert(o,it) end
    end
   end
  end
@@ -530,14 +556,23 @@ local function clickG(w)
   end
  end
 end
+
+local function allQuestSources()
+ local o=prm({"quest","accept","complete","turn","claim","reward","talk"})
+ for _,x in ipairs(questNPCs()) do table.insert(o,x) end
+ return o
+end
+
 task.spawn(function()
  while ok() do
   if S.Quest then
-   local ps=prm({"quest","accept","complete","turn","claim","reward"})
+   local ps=allQuestSources()
    local done=false
    for _,p in ipairs(ps) do
-    local t=(p.ActionText.." "..p.ObjectText):lower()
-    if t:find("complete") or t:find("turn") or t:find("claim") then fire(p) done=true break end
+    local t=(p:IsA("ProximityPrompt") and (p.ActionText.." "..p.ObjectText) or p.Name):lower()
+    if t:find("complete") or t:find("turn") or t:find("claim") or t:find("reward") then
+     interact(p) done=true break
+    end
    end
    if not done then
     local b,bl=nil,-1
@@ -546,25 +581,33 @@ task.spawn(function()
      if lv>bl then b,bl=p,lv end
     end
     if b then
-     fire(b)
+     interact(b)
      local tg=qtg(b)
      if tg and #tg>0 and #tg<28 then
       S.F=tg
       if fb then fb.Text=tg end
       nt("Quête → "..tg)
      else
-      nt("Quête niv."..bl)
+      nt("Quête prise · niv "..bl)
      end
      S.Farm=true
      if pt.Farm then pt.Farm(true) end
+    else
+     nt("Aucune source de quête détectée")
     end
    end
   end
-  if S.Dung then local p=prm({"dungeon","enter","start","raid"})[1] if p then fire(p) end end
-  if S.Train then local p=prm({"train","practice"})[1] if p then fire(p) end end
+  if S.Dung then
+   local p=prm({"dungeon","enter","start","raid"})[1]
+   if p then interact(p) end
+  end
+  if S.Train then
+   local p=prm({"train","practice"})[1]
+   if p then interact(p) end
+  end
   if S.Spin then clickG({"spin","roll"}) end
   if S.Claim then clickG({"claim","reward","collect"}) end
-  task.wait(2.2)
+  task.wait(2.5)
  end
 end)
 
@@ -584,7 +627,7 @@ local function hop()
 end
 
 STEP="config"
-local CF="vl2_v8.json"
+local CF="vl2_v9.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -664,7 +707,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v8"
+sub.Text="RightShift = masquer · v9"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -858,6 +901,7 @@ local function btn(par,nm,cb)
  b.AutoButtonColor=false
  corner(b,7)
  b.MouseButton1Click:Connect(function() pcall(cb) end)
+ return b
 end
 
 local function sld(par,nm,k,mn,mx)
@@ -960,10 +1004,7 @@ tog(c1,"Auto équiper une arme","Equip")
 tog(c1,"Caméra sur la cible","Cam")
 tog(c1,"Auto Skill","Skill")
 tog(c1,"Kill Aura","Aura")
-sec(c1,"CIBLAGE")
-fb=tbx(c1,"Nom du mob","F")
-btn(c1,"Cibler le mob le plus proche",function() API.tpNear() end)
-btn(c1,"Effacer le filtre",function() S.F="" if fb then fb.Text="" end end)
+sec(c1,"RÉGLAGES")
 sld(c1,"Délai d'attaque (ms)","AtkMs",60,1000)
 sld(c1,"Portée de farm","FD",20,400)
 sld(c1,"Distance","Off",2,20)
@@ -974,11 +1015,34 @@ tog(c1,"Tout attirer (ignore le filtre)","BringAll")
 sld(c1,"Rayon d'attraction","BringR",30,600)
 sld(c1,"Nombre max","BringMax",1,40)
 sld(c1,"Intervalle (ms)","BringMs",300,3000)
-
-STEP="ui:skill"
 sec(c1,"TOUCHES DE SKILL")
-local kb=tbx(c1,"1,2,3,4","Keys")
-kb.FocusLost:Connect(function() S.Keys=kb.Text sv() end)
+tbx(c1,"1,2,3,4","Keys")
+
+STEP="ui:mobs"
+local c8=tab("Mobs")
+sec(c8,"LISTE DU SERVEUR")
+local curSel=new("TextLabel",c8)
+curSel.Size=UDim2.new(1,0,0,18)
+curSel.BackgroundTransparency=1
+curSel.Font=Enum.Font.Code
+curSel.TextSize=10
+curSel.TextXAlignment=Enum.TextXAlignment.Left
+curSel.TextColor3=Color3.fromRGB(255,200,120)
+curSel.LayoutOrder=nx()
+curSel.Text="sélection : -"
+local listHost=new("Frame",c8)
+listHost.Size=UDim2.new(1,0,0,10)
+listHost.BackgroundTransparency=1
+listHost.LayoutOrder=nx()
+local listLay=new("UIListLayout",listHost)
+listLay.Padding=UDim.new(0,4)
+listLay.SortOrder=Enum.SortOrder.LayoutOrder
+btn(c8,"Rafraîchir la liste",function() API.rebuildMobs() end)
+btn(c8,"Désélectionner",function()
+ S.F=""
+ if fb then fb.Text="" end
+ curSel.Text="sélection : -"
+end)
 
 STEP="ui:ik"
 local c2=tab("Insta Kill")
@@ -987,10 +1051,9 @@ tog(c2,"Instant Kill","IK")
 sld(c2,"Pourcentage requis","Pct",1,100)
 tog(c2,"Fallback par coups","HF")
 sld(c2,"Coups avant kill","Hits",1,40)
-tog(c2,"Kill dur si survie","Hard")
 sec(c2,"RÉGLAGES")
-sld(c2,"Profondeur du TP","Dep",100,3000)
-btn(c2,"Envoyer le mob le plus proche sous la map",function() API.ikNear() end)
+sld(c2,"Profondeur de sortie","Dep",50,2000)
+btn(c2,"Tuer la cible maintenant (test)",function() API.killNow() end)
 btn(c2,"Lire les dégâts sur la cible",function() API.dmg() end)
 
 STEP="ui:quest"
@@ -998,7 +1061,7 @@ local c3=tab("Quêtes")
 sec(c3,"QUÊTES")
 tog(c3,"Auto Best Quest","Quest")
 btn(c3,"Prendre la plus haute",function() API.best() end)
-btn(c3,"Compter les prompts",function() nt(#prm({"quest","accept","complete","turn","claim","reward"}).." prompt(s)") end)
+btn(c3,"Diagnostic : lister les sources",function() API.diag() end)
 
 STEP="ui:dungeon"
 local c4=tab("Donjon")
@@ -1063,22 +1126,64 @@ STEP="ui:finish"
 TABS["Combat"].b.BackgroundColor3=Color3.fromRGB(30,42,60)
 TABS["Combat"].b.TextColor3=AC
 TABS["Combat"].sc.Visible=true
+API.curSel=curSel
+API.listHost=listHost
 end)
 
 if not uok then err("UI: "..tostring(uerr)) end
 
 STEP="api"
-API.tpNear=function()
- local m=near(2000)
- if m then
-  S.F=m.Name
-  if fb then fb.Text=m.Name end
-  nt("Cible : "..m.Name)
- else nt("Aucun mob") end
+API.rebuildMobs=function()
+ local host=API.listHost
+ if not host then return end
+ for _,c in ipairs(host:GetChildren()) do
+  if c:IsA("Frame") then c:Destroy() end
+ end
+ local names,seen={},{}
+ for _,m in ipairs(MC) do
+  if not seen[m.Name] then seen[m.Name]=true table.insert(names,m.Name) end
+ end
+ table.sort(names)
+ if #names==0 then nt("Aucun mob détecté") return end
+ for _,nm in ipairs(names) do
+  local f=Instance.new("Frame")
+  f.Size=UDim2.new(1,0,0,28)
+  f.BackgroundTransparency=1
+  f.Parent=host
+  local b=Instance.new("TextButton")
+  b.Size=UDim2.fromScale(1,1)
+  b.BackgroundColor3=Color3.fromRGB(22,22,28)
+  b.BorderSizePixel=0
+  b.Font=Enum.Font.GothamMedium
+  b.TextSize=12
+  b.TextColor3=Color3.fromRGB(200,200,212)
+  b.Text=nm
+  b.AutoButtonColor=false
+  b.Parent=f
+  local c=Instance.new("UICorner")
+  c.CornerRadius=UDim.new(0,7)
+  c.Parent=b
+  b.MouseButton1Click:Connect(function()
+   S.F=nm
+   if fb then fb.Text=nm end
+   if API.curSel then API.curSel.Text="sélection : "..nm end
+   S.Farm=true
+   if pt.Farm then pt.Farm(true) end
+   sv()
+   nt("Cible : "..nm)
+  end)
+ end
+ nt(#names.." types de mobs")
 end
-API.ikNear=function()
- local m=near(500)
- if m then under(m) nt("Envoyé sous la map") else nt("Aucun mob") end
+API.killNow=function()
+ local m=near(800)
+ if not m then nt("Aucun mob") return end
+ local h=m:FindFirstChildOfClass("Humanoid")
+ if not h then return end
+ local before=h.Health
+ kill(m)
+ task.wait(.3)
+ nt(("Test kill : %s · PV %d → %d"):format(m.Name,before,h.Health))
 end
 API.dmg=function()
  local m=near(500)
@@ -1087,17 +1192,27 @@ API.dmg=function()
  if not h then return end
  local e=tr[m]
  if not e then e={mx=h.MaxHealth,n=0,d=false} tr[m]=e end
- nt(("HP perdus %.1f%% · coups %d · seuil %d%%"):format(((e.mx-h.Health)/e.mx)*100,e.n,S.Pct))
+ nt(("PV perdus %.1f%% · coups %d · seuil %d%%"):format(((e.mx-h.Health)/e.mx)*100,e.n,S.Pct))
+end
+API.diag=function()
+ local q=allQuestSources()
+ local names={}
+ for i=1,math.min(#q,6) do
+  local p=q[i]
+  local n=p:IsA("ProximityPrompt") and (p.ObjectText.."/"..p.ActionText) or p.Name
+  table.insert(names,n)
+ end
+ nt(#q.." source(s) : "..(#names>0 and table.concat(names,", ") or "-"))
 end
 API.best=function()
- local ps=prm({"quest","accept"})
+ local ps=allQuestSources()
  local b,bl=nil,-1
  for _,p in ipairs(ps) do local lv=qlv(p) if lv>bl then b,bl=p,lv end end
- if b then fire(b) nt("Quête niv."..bl) else nt("Aucune quête") end
+ if b then interact(b) nt("Quête niv."..bl) else nt("Aucune quête") end
 end
 API.dungeon=function()
  local p=prm({"dungeon","enter","start","raid"})[1]
- if p then fire(p) nt("Donjon") else nt("Aucun donjon") end
+ if p then interact(p) nt("Donjon") else nt("Aucun donjon") end
 end
 API.trainer=function()
  local m=near(4000)
@@ -1134,6 +1249,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v8 chargé — RightShift pour masquer")
+nt("Venice v9 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
