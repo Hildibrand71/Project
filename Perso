@@ -1,7 +1,7 @@
 -- LocalScript autonome, à placer dans StarterPlayerScripts.
 -- Chaque chemin est une liste de noms depuis sa racine. {} désactive un chemin.
 local config = {
-	profileLabel = "Weak Legacy 2 • GUI v8.1",
+	profileLabel = "Weak Legacy 2 • GUI v8.2",
 	toolKey = Enum.KeyCode.F4,
 	hideKey = Enum.KeyCode.F5,
 	toggle = Enum.KeyCode.F6,
@@ -45,8 +45,8 @@ local config = {
 
 	-- Ordre de priorité décroissant ; délais en secondes.
 	actions = {
-		{id = "Repère", delay = 0.3},
-		{id = "Marche", delay = 0.1},
+		{id = "Highlight", delay = 0.3},
+		{id = "Follow", delay = 0.1},
 	},
 
 	-- [À REMPLIR POUR LE JEU] Remplacer ces chemins par ceux du jeu cible si différents :
@@ -128,7 +128,7 @@ local Players = game:GetService("Players")
 local Input = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local player = Players.LocalPlayer
-local logTag = "[WL2 Suivi GUI v8.1]"
+local logTag = "[WL2 Suivi GUI v8.2]"
 if not player then
 	warn(logTag, "LocalPlayer absent. Placer ce LocalScript dans StarterPlayerScripts.")
 	return
@@ -178,6 +178,7 @@ end
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "CombatQuestTracker"
+gui.DisplayOrder = 20
 gui.ResetOnSpawn = false
 gui.Parent = playerGui
 
@@ -187,9 +188,16 @@ local function row(parent, className, top, height)
 	obj.Position = UDim2.fromOffset(12, top)
 	obj.Size = UDim2.new(1, -24, 0, height)
 	local limit = Instance.new("UISizeConstraint")
-	limit.MaxSize = Vector2.new(360, height)
+	limit.MaxSize = Vector2.new(440, height)
 	limit.Parent = obj
-	obj.BackgroundColor3 = Color3.fromRGB(28, 33, 40)
+	local button = className == "TextButton"
+	obj.BackgroundColor3 = if button then Color3.fromRGB(43, 61, 77) else Color3.fromRGB(29, 38, 48)
+	if className == "TextLabel" then
+		obj.TextXAlignment = Enum.TextXAlignment.Left
+		local pad = Instance.new("UIPadding")
+		pad.PaddingLeft = UDim.new(0, 10)
+		pad.Parent = obj
+	end
 	obj.TextColor3 = Color3.fromRGB(241, 242, 245)
 	obj.Font = Enum.Font.Gotham
 	obj.TextSize = 15
@@ -202,13 +210,23 @@ local function row(parent, className, top, height)
 	return obj
 end
 
+local window = Instance.new("Frame")
+window.Name = "TrackerWindow"
+window.AnchorPoint = Vector2.new(0.5, 0.5)
+window.Position = UDim2.fromScale(0.5, 0.5)
+window.Size = UDim2.new(1, -24, 1, -24)
+window.BackgroundTransparency = 1
+window.Parent = gui
+local bounds = Instance.new("UISizeConstraint")
+bounds.MaxSize = Vector2.new(440, 482)
+bounds.Parent = window
 local toolbar = Instance.new("Frame")
-toolbar.Position = UDim2.fromOffset(10, 8)
-toolbar.Size = UDim2.new(1, -20, 0, 32)
+toolbar.Position = UDim2.fromOffset(0, 0)
+toolbar.Size = UDim2.new(1, 0, 0, 32)
 toolbar.BackgroundTransparency = 1
-toolbar.Parent = gui
+toolbar.Parent = window
 local barLimit = Instance.new("UISizeConstraint")
-barLimit.MaxSize = Vector2.new(384, 32)
+barLimit.MaxSize = Vector2.new(440, 32)
 barLimit.Parent = toolbar
 local toggle = row(toolbar, "TextButton", 0, 32)
 toggle.Position = UDim2.fromOffset(0, 0)
@@ -236,14 +254,14 @@ end
 local function createPanel()
 	panel = Instance.new("Frame")
 	panel.Name = "CombatQuestPanel"
-	panel.Position = UDim2.fromOffset(10, 48)
-	panel.Size = UDim2.new(1, -20, 1, -60)
+	panel.Position = UDim2.fromOffset(0, 40)
+	panel.Size = UDim2.new(1, 0, 1, -40)
 	panel.BackgroundColor3 = Color3.fromRGB(20, 24, 31)
 	panel.BorderSizePixel = 0
 	panel.ClipsDescendants = true
-	panel.Parent = gui
+	panel.Parent = window
 	windowLimit = Instance.new("UISizeConstraint")
-	windowLimit.MaxSize = Vector2.new(384, 490)
+	windowLimit.MaxSize = Vector2.new(440, 490)
 	windowLimit.Parent = panel
 	local corner = Instance.new("UICorner")
 	corner.Parent = panel
@@ -251,6 +269,9 @@ local function createPanel()
 	title.Size = UDim2.new(1, -120, 0, 32)
 	title.Text = "Weak Legacy 2"
 	title.Font = Enum.Font.GothamBold
+	title.TextSize = 21
+	title.BackgroundTransparency = 1
+	title.TextColor3 = Color3.fromRGB(123, 225, 203)
 	foldButton = row(panel, "TextButton", 8, 32)
 	foldButton.Position = UDim2.new(1, -104, 0, 8)
 	foldButton.Size = UDim2.fromOffset(92, 32)
@@ -264,17 +285,22 @@ local function createPanel()
 	body.ScrollingDirection = Enum.ScrollingDirection.Y
 	body.Parent = panel
 	levelBox = row(body, "TextBox", 0, 32)
-	levelBox.PlaceholderText = "Ton niveau • valider avec Entrée"
+	levelBox.PlaceholderText = "Enter your level and press Enter"
 	levelBox.ClearTextOnFocus = false
 	levelBox.Text = manualLevel and tostring(manualLevel) or ""
 	guide = row(body, "TextLabel", 38, 68)
 	status = row(body, "TextLabel", 112, 82)
 	scan = row(body, "TextButton", 202, 34)
-	followButton = row(body, "TextButton", 242, 34)
-	toolButton = row(body, "TextButton", 282, 36)
-	combatButton = row(body, "TextButton", 324, 36)
-	result = row(body, "TextLabel", 366, 104)
-	toolButton.Text = "Utiliser l’outil équipé • " .. config.toolKey.Name
+	followButton = row(body, "TextButton", 202, 34)
+	toolButton = row(body, "TextButton", 244, 36)
+	combatButton = row(body, "TextButton", 244, 36)
+	for _, b in {scan, followButton, toolButton, combatButton} do
+		b.Size = UDim2.new(0.5, -16, 0, 36)
+	end
+	followButton.Position = UDim2.new(0.5, 4, 0, 202)
+	combatButton.Position = UDim2.new(0.5, 4, 0, 244)
+	result = row(body, "TextLabel", 288, 92)
+	toolButton.Text = "Use equipped tool • " .. config.toolKey.Name
 	updateBodyCanvas()
 end
 
@@ -299,24 +325,24 @@ local function refresh()
 	local label = resolve(playerGui, config.questLabel)
 	local quest = if label and label:IsA("TextLabel") and label.Text ~= "" then label.Text else stat("quest")
 	local health = if humanoid then string.format("%d/%d", math.ceil(humanoid.Health), math.ceil(humanoid.MaxHealth)) else "—"
-	status.Text = string.format("Niv. %s   •   XP %s   •   %s ¥\nArme : %s   •   PV : %s\nQuête : %s\nObjectif : %s",
+	status.Text = string.format("Level %s   •   XP %s   •   %s ¥\nWeapon: %s   •   HP: %s\nQuest: %s\nTarget: %s",
 		tostring(manualLevel or stat("level") or "—"), tostring(stat("xp") or "—"), tostring(stat("yen") or "—"),
 		tostring(if tool then tool.Name else stat("weapon") or "—"), health, tostring(quest or "—"),
-		tostring(if stat("ready") == true then "Retour au PNJ" else stat("target") or "—"))
+		tostring(if stat("ready") == true then "Return to quest giver" else stat("target") or "—"))
 	local reported = stat("level")
 	local level = manualLevel or (if type(reported) == "number" or type(reported) == "string" then tonumber(reported) else nil)
 	if level then
 		local index = #tiers
 		while index > 1 and tiers[index][1] > level do index -= 1 end
 		local tier, following = tiers[index], tiers[index + 1]
-		local nextText = if following then "Prochain palier : " .. following[1] else "Dernier palier documenté"
-		guide.Text = string.format("Niv. %d • %d × %s\n%d ¥ • %d XP\n%s",tier[1],tier[3],tier[2],tier[4],tier[5],nextText)
+		local nextText = if following then "Next unlock: " .. following[1] else "Final listed quest"
+		guide.Text = string.format("Level %d • %d × %s\n%d ¥ • %d XP\n%s",tier[1],tier[3],tier[2],tier[4],tier[5],nextText)
 	else
-		guide.Text = "Entre ton niveau pour afficher ton palier de quête."
+		guide.Text = "Enter your level above to see your quest tier."
 	end
 	if marker and (not marker.Adornee or not marker.Adornee:IsDescendantOf(workspace)) then
 		clearMarker()
-		result.Text = "Le repère a quitté la zone chargée."
+		result.Text = "Target left the loaded area."
 	end
 end
 
@@ -364,9 +390,9 @@ local function candidates(root, returning)
 	local matches = {}
 	local path = if returning then config.world.givers else config.world.enemies
 	if not folder and (type(path) ~= "table" or #path == 0) then
-		return matches, "Commandes PC par défaut : clic gauche = attaque, Z/X/C/V/B = compétences.\nRepères de quête : M → Settings → Navigation."
+		return matches, "Default controls: left click to attack, Z/X/C/V/B for skills.\nQuest markers: M → Settings → Navigation."
 	end
-	if not folder then return matches, "Chemin introuvable : " .. table.concat(if returning then config.world.givers else config.world.enemies, ".") end
+	if not folder then return matches, "Missing folder: " .. table.concat(if returning then config.world.givers else config.world.enemies, ".") end
 	for _, model in folder:GetChildren() do
 		if not model:IsA("Model") or Players:GetPlayerFromCharacter(model) then continue end
 		local hp = model:FindFirstChildOfClass("Humanoid")
@@ -386,7 +412,7 @@ local function candidates(root, returning)
 		end
 	end
 	table.sort(matches, function(a, b) return a.distance < b.distance end)
-	return matches, "Aucune cible vivante à portée"
+	return matches, "No living targets in range."
 end
 
 -- Le serveur annonce les compétences réellement utilisées, même en mode manuel.
@@ -429,7 +455,7 @@ local function beginPress(inputObject, character, tool)
 end
 
 local actions = {}
-actions["Repère"] = function(target)
+actions["Highlight"] = function(target)
 	if marker and marker.Adornee == target.model then return false end
 	clearMarker()
 	marker = Instance.new("Highlight")
@@ -438,7 +464,7 @@ actions["Repère"] = function(target)
 	marker.Parent = panel
 	return true
 end
-function actions.Marche(target, root, h)
+function actions.Follow(target, root, h)
 	if h.Sit or h.PlatformStand or root.Anchored or not follow or settled or target.distance <= target.stopDistance then return false end
 	local now = os.clock()
 	local shifted = route and (target.part.Position - route.origin).Magnitude >= config.targetReplan
@@ -454,7 +480,7 @@ function actions.Marche(target, root, h)
 		local path = navigation:CreatePath(config.path)
 		local token, start = generation, root.Position
 		pendingJob = true
-		if not route then navText = "Calcul du trajet" end
+		if not route then navText = "Finding a path" end
 		task.spawn(function()
 			local ok = pcall(function() path:ComputeAsync(start, goal) end)
 			pendingJob = false
@@ -466,7 +492,7 @@ function actions.Marche(target, root, h)
 			if not ok or path.Status ~= Enum.PathStatus.Success then
 				path:Destroy()
 				retryAt = os.clock() + config.retrySeconds
-				navText = "Recalcul en attente"
+				navText = "Waiting to retry"
 				return
 			end
 			clearRoute()
@@ -486,7 +512,7 @@ function actions.Marche(target, root, h)
 				if route == current and i >= current.index then
 					stopWalking()
 					retryAt = 0
-					navText = "Obstacle • recalcul"
+					navText = "Obstacle detected. Finding a new path."
 				end
 			end)
 		end)
@@ -495,7 +521,7 @@ function actions.Marche(target, root, h)
 	local point = route.points[route.index]
 	if not point then
 		clearRoute()
-		navText = "Ajustement du trajet"
+		navText = "Updating path"
 		return false
 	end
 	local delta = root.Position - point.Position
@@ -509,7 +535,7 @@ function actions.Marche(target, root, h)
 		if now - route.sent > config.waypointTimeout then
 			stopWalking()
 			retryAt = now + config.retrySeconds
-			navText = "Passage bloqué • recalcul"
+			navText = "Path blocked. Retrying."
 		end
 		return false
 	end
@@ -517,7 +543,7 @@ function actions.Marche(target, root, h)
 	h:MoveTo(point.Position)
 	moving = h
 	route.sent = now
-	navText = string.format("Trajet %d/%d", route.index, #route.points)
+	navText = string.format("Waypoint %d/%d", route.index, #route.points)
 	return true
 end
 
@@ -549,20 +575,36 @@ local function resetTarget()
 	settled = false
 end
 
+local reasons = {}
+local notice, noticeUntil = "", 0
+local function explain(button)
+	local why = reasons[button]
+	if not why then return false end
+	notice, noticeUntil = why, os.clock() + 4
+	result.Text = why
+	return true
+end
+local function setButton(button, label, why)
+	reasons[button] = why
+	button.Text = label
+	button.BackgroundColor3 = if why then Color3.fromRGB(52, 58, 68) else Color3.fromRGB(38, 90, 92)
+end
 local function showAvailability(available)
 	if not scan or not followButton or not toolButton then return end
 	local returning = stat("ready") == true
 	local name = if returning then "givers" else "enemies"
-	local suffix = if #(config.world[name] or {}) == 0 then "config.world." .. name .. " à renseigner" else "dossier " .. name .. " absent"
-	scan.Interactable = available
-	followButton.Interactable = available
-	scan.Text = "Cible suivante • " .. (if available then config.scan.Name else suffix)
-	followButton.Text = (if follow then "Marche ON" else "Marche OFF") .. " • " .. (if available then config.followKey.Name else suffix)
+	local mapReason
+	if not available then
+		local path = config.world[name]
+		mapReason = if path and #path > 0 then "Missing folder: Workspace." .. table.concat(path, ".") else "Set config.world." .. name .. " to enable targeting."
+	end
+	local noTarget = if returning then "Return to the quest giver first." elseif not selected then "Select a living target within range." else nil
 	combatEnabled = player:GetAttribute("AutoCombat") == true
-	toolButton.Interactable = available and not returning and selected ~= nil and (customPress or endpoint(config.manualRemote) ~= nil)
-	toolButton.Text = if toolButton.Interactable then "Attaque manuelle • " .. config.toolKey.Name else "Attaque • cible ou serveur indisponible"
-	combatButton.Interactable = endpoint(config.autoRemote) ~= nil and (combatEnabled or (available and not returning))
-	combatButton.Text = if combatEnabled then "Combat auto ON • arrêter" else "Combat auto OFF"
+	setButton(scan, "Next target  ·  " .. config.scan.Name, mapReason)
+	setButton(followButton, (if follow then "Stop following" else "Follow target") .. "  ·  " .. config.followKey.Name, mapReason)
+	setButton(toolButton, "Attack  ·  " .. config.toolKey.Name, mapReason or noTarget or (if customPress or endpoint(config.manualRemote) then nil else "Manual attack is not connected to the game."))
+	local autoReason = if not endpoint(config.autoRemote) then "Auto combat is not connected to the game." elseif not combatEnabled then mapReason or (if returning then "Return to the quest giver first." else nil) else nil
+	setButton(combatButton, if combatEnabled then "Auto combat: On" else "Auto combat: Off", autoReason)
 end
 
 local function tickSession(cycle)
@@ -579,7 +621,7 @@ local function tickSession(cycle)
 	local h = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
 	if not root or not root:IsA("BasePart") or not h or h.Health <= 0 or not root:IsDescendantOf(workspace) then
 		resetTarget()
-		if result then result.Text = "En attente du personnage" end
+		if result then result.Text = "Waiting for character" end
 		return
 	end
 	local list, emptyText = candidates(root, stat("ready") == true)
@@ -636,7 +678,7 @@ local function tickSession(cycle)
 	if not result then return end
 	local timers, skills = {}, {}
 	for _, action in ipairs(configured) do
-		if disabled[action.id] then table.insert(timers, tostring(action.id) .. " suspendue") continue end
+		if disabled[action.id] then table.insert(timers, tostring(action.id) .. " paused") continue end
 		table.insert(timers, string.format("%s %.1fs", action.id, math.max(0, (readyAt[action.id] or 0) - now)))
 	end
 	for id, expiry in pairs(skillEnds) do
@@ -644,22 +686,23 @@ local function tickSession(cycle)
 		else skillEnds[id] = nil end
 	end
 	table.sort(skills)
-	result.Text = string.format("%s • %.0f studs • %d/%d\n%s\nCompétences : %s", selected.Name, target.distance, index, #list,
-		table.concat(timers, " / "), if #skills > 0 then table.concat(skills, ", ") elseif boundRemote then "aucun délai annoncé" else "signal indisponible")
-	if follow then result.Text ..= "\n" .. (if settled then "Distance d’arrêt atteinte" else navText) end
+	result.Text = string.format("%s • %.0f studs • %d/%d\n%s\nSkills: %s", selected.Name, target.distance, index, #list,
+		table.concat(timers, " / "), if #skills > 0 then table.concat(skills, ", ") elseif boundRemote then "no active cooldown reported" else "cooldown data unavailable")
+	if follow then result.Text ..= "\n" .. (if settled then "Within follow distance" else navText) end
 end
 
 local function applyVisibility()
-	toggle.Text = string.format("Suivi %s • %s", if active then "ON" else "OFF", config.toggle.Name)
+	toggle.Text = string.format("Tracker %s • %s", if active then "ON" else "OFF", config.toggle.Name)
 	toggle.Text ..= " • " .. config.profileLabel
-	hideButton.Text = (if hidden then "Afficher" else "Masquer") .. " • " .. config.hideKey.Name
+	hideButton.Text = (if hidden then "Show" else "Hide") .. " • " .. config.hideKey.Name
 	hideButton.Visible = active
 	toggle.Size = if active then UDim2.new(0.66, -3, 1, 0) else UDim2.fromScale(1, 1)
+	bounds.MaxSize = Vector2.new(440, if not active or hidden then 32 elseif folded then 88 else 482)
 	if not panel then return end
 	panel.Visible = active and not hidden
-	windowLimit.MaxSize = Vector2.new(384, if folded then 48 else 490)
+	windowLimit.MaxSize = Vector2.new(440, if folded then 48 else 490)
 	body.Visible = not folded
-	foldButton.Text = (if folded then "Déplier" else "Replier") .. " • " .. config.foldKey.Name
+	foldButton.Text = (if folded then "Expand" else "Collapse") .. " • " .. config.foldKey.Name
 	foldButton.Visible = active
 	for _, obj in {status, scan, result, followButton, toolButton, combatButton, guide, levelBox} do
 		if obj then obj.Visible = active and not folded end
@@ -670,17 +713,18 @@ end
 
 local function useTool(inputObject)
 	local press = config.combatInput.press
+	if toolButton and explain(toolButton) then return end
 	if held or not toolButton or not toolButton.Interactable or type(press) ~= "function" then return end
 	local character = player.Character
 	local h = character and character:FindFirstChildOfClass("Humanoid")
 	if not h or h.Health <= 0 then
-		if toolButton then toolButton.Text = "Personnage indisponible" end
+		if toolButton then toolButton.Text = "Character unavailable" end
 		return
 	end
 	local tool = character:FindFirstChildOfClass("Tool")
 	local ok = beginPress(inputObject, character, tool)
 	if active and toolButton then
-		toolButton.Text = if ok then "Appui transmis • " .. config.toolKey.Name else "Action indisponible"
+		toolButton.Text = if ok then "Input sent • " .. config.toolKey.Name else "Action unavailable"
 	end
 end
 local function stop()
@@ -693,6 +737,8 @@ local function stop()
 	resetTarget()
 	table.clear(skillEnds)
 	table.clear(disabled)
+	table.clear(reasons)
+	noticeUntil = 0
 	local previousPanel = panel
 	panel, levelBox, guide = nil, nil, nil
 	body, windowLimit = nil, nil
@@ -704,9 +750,10 @@ end
 
 local function update(cycle)
 	local ok, err = pcall(tickSession, cycle)
+	if ok and result and os.clock() < noticeUntil then result.Text = notice end
 	if not ok then
 		stop()
-		toggle.Text = "Suivi arrêté • Vérifier la configuration"
+		toggle.Text = "Tracker stopped • Check settings"
 		warn("Suivi combat/quêtes : ", err)
 	end
 end
@@ -741,7 +788,7 @@ local function toggleActive()
 		local value = tonumber(text)
 		if text == "" then manualLevel = nil
 		elseif value and value >= 1 and value < math.huge and value == math.floor(value) then manualLevel = value
-		else levelBox.PlaceholderText = "Niveau entier positif requis" end
+		else levelBox.PlaceholderText = "Enter a positive whole number" end
 		levelBox.Text = manualLevel and tostring(manualLevel) or ""
 		refresh()
 	end)
@@ -751,12 +798,12 @@ local function toggleActive()
 	listen(session, Input.InputEnded, releaseTool)
 	listen(session, Input.WindowFocusReleased, releaseTool)
 	listen(session, combatButton.Activated, function()
-		if not combatButton.Interactable then return end
+		if explain(combatButton) then return end
 		setAuto(not (player:GetAttribute("AutoCombat") == true))
 		showAvailability(mapConfigured())
 	end)
-	listen(session, scan.Activated, function() update(true) end)
-	listen(session, followButton.Activated, switchFollow)
+	listen(session, scan.Activated, function() if not explain(scan) then update(true) end end)
+	listen(session, followButton.Activated, function() if not explain(followButton) then switchFollow() end end)
 	listen(session, foldButton.Activated, switchFold)
 	listen(session, player.CharacterRemoving, function() combatEnabled = false releaseTool() resetTarget() end)
 	listen(session, player.CharacterAdded, resetTarget)
@@ -834,7 +881,7 @@ listen(connections, script.Destroying, function() cleanup() gui:Destroy() end)
 local started, startupError = pcall(toggleActive)
 if not started then
 	stop()
-	toggle.Text = config.profileLabel .. " • erreur de démarrage (Sortie)"
+	toggle.Text = config.profileLabel .. " • startup error (see Output)"
 	warn(logTag, startupError)
 elseif active then
 	print(logTag, "Panneau ouvert.")
