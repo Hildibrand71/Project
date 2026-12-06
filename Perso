@@ -1,21 +1,23 @@
---== WEAK LEGACY 2 | VENICE v4 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v4.1 | RightShift = masquer ==--
 local P,UI,TS,RS,HS,VU=game:GetService("Players"),game:GetService("UserInputService"),game:GetService("TweenService"),game:GetService("RunService"),game:GetService("HttpService"),game:GetService("VirtualUser")
 local LP=P.LocalPlayer local PG=LP:WaitForChild("PlayerGui")
 if getgenv().VL2 then pcall(function() getgenv().VL2:Destroy() end) end
 local G=(getgenv().VL2G or 0)+1 getgenv().VL2G=G
 local function ok() return getgenv().VL2G==G end
 local function err(m)
- local l=Instance.new("TextLabel") l.Size=UDim2.fromOffset(400,80) l.Position=UDim2.new(.5,-200,.5,-40)
+ local es=Instance.new("ScreenGui") es.DisplayOrder=10000 es.IgnoreGuiInset=true es.Parent=PG
+ local l=Instance.new("TextLabel") l.Size=UDim2.fromOffset(430,110) l.Position=UDim2.new(.5,-215,.5,-55)
  l.BackgroundColor3=Color3.fromRGB(40,12,12) l.TextSize=11 l.TextWrapped=true l.Font=Enum.Font.Code
- l.TextColor3=Color3.fromRGB(255,160,160) l.Text="ERREUR:\n"..tostring(m) l.ZIndex=99 l.Parent=PG
- Instance.new("UICorner",l).CornerRadius=UDim.new(0,10) task.delay(30,function() l:Destroy() end)
+ l.TextColor3=Color3.fromRGB(255,160,160) l.Text="ERREUR:\n"..tostring(m) l.Parent=es
+ Instance.new("UICorner",l).CornerRadius=UDim.new(0,10) task.delay(35,function() es:Destroy() end)
 end
 local good,msg=xpcall(function()
 
 local AC=Color3.fromRGB(78,168,255)
 local S={Farm=false,Atk=false,Skill=false,Aura=false,Bring=false,IK=false,HF=true,ESPm=false,ESPp=false,
- Quest=false,Dung=false,Train=false,Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,Rejoin=false,
+ Quest=false,Dung=false,Train=false,Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,
  FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=900,Hits=8,Off=5,Hgt=2,FS=90}
+local pt,fb,M,TABS={},nil,nil,{}
 local sg=Instance.new("ScreenGui") sg.Name="VL2" sg.ResetOnSpawn=false sg.IgnoreGuiInset=true sg.DisplayOrder=999 sg.Parent=PG getgenv().VL2=sg
 
 local function nt(t)
@@ -38,12 +40,10 @@ RS.RenderStepped:Connect(function()
   if UI:IsKeyDown(Enum.KeyCode.D) then d+=cf.RightVector end
   if UI:IsKeyDown(Enum.KeyCode.Space) then d+=Vector3.yAxis end
   if UI:IsKeyDown(Enum.KeyCode.LeftControl) then d-=Vector3.yAxis end
-  local bv=r:FindFirstChild("vFly") if bv then bv.Velocity=d*S.FS end
- end return end
+  local bv=r:FindFirstChild("vFly") if bv then bv.Velocity=d*S.FS end end return end
  if not pin or os.clock()>pu then return end
  local r=R() if not r then return end r.AssemblyLinearVelocity=Vector3.zero r.CFrame=CFrame.new(pin)
 end)
-local function tp(p) pin,p= p,os.clock()+0.3 pin= p pin= p end
 local function tele(p) pin=p pu=os.clock()+0.35 task.delay(.4,function() if os.clock()>=pu then pin=nil end end) end
 
 local MC={}
@@ -185,20 +185,20 @@ local function ld() if not readfile or not isfile or not isfile(CF) then return 
  if o and type(d)=="table" then for k,v in pairs(d) do if S[k]~=nil then S[k]=v end end end end
 ld()
 
--- UI
-local pt={} local fb
+-- ============ UI ============
+local uok,uerr=pcall(function()
 local function mk(c,p,par) local o=Instance.new(c) for k,v in pairs(p) do o[k]=v end o.Parent=par return o end
-local M=mk("Frame",{Size=UDim2.fromOffset(520,336),Position=UDim2.new(.5,-260,.5,-168),BackgroundColor3=Color3.fromRGB(13,13,18),BorderSizePixel=0,ClipsDescendants=true},sg)
+M=mk("Frame",{Size=UDim2.fromOffset(520,336),Position=UDim2.new(.5,-260,.5,-168),BackgroundColor3=Color3.fromRGB(13,13,18),BorderSizePixel=0,ClipsDescendants=true},sg)
 Instance.new("UICorner",M).CornerRadius=UDim.new(0,14)
 mk("UIStroke",{Color=Color3.fromRGB(48,48,62),Thickness=1},M)
 local B=mk("Frame",{Size=UDim2.new(1,0,0,44),BackgroundColor3=Color3.fromRGB(18,18,24),BorderSizePixel=0},M)
 mk("Frame",{Size=UDim2.new(1,0,0,2),Position=UDim2.new(0,0,1,-2),BackgroundColor3=AC,BorderSizePixel=0},B)
-mk("TextLabel",{Size=UDim2.fromOffset(26,26),Position=UDim2.fromOffset(14,9),BackgroundColor3=AC,Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(10,10,14),Text="V"},B)
-mk("UICorner",{CornerRadius=UDim.new(0,7)},B:GetChildren()[#B:GetChildren()])
+local lg=mk("TextLabel",{Size=UDim2.fromOffset(26,26),Position=UDim2.fromOffset(14,9),BackgroundColor3=AC,Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(10,10,14),Text="V"},B)
+Instance.new("UICorner",lg).CornerRadius=UDim.new(0,7)
 mk("TextLabel",{Size=UDim2.new(0,230,0,18),Position=UDim2.fromOffset(48,8),BackgroundTransparency=1,Font=Enum.Font.GothamBold,TextSize=13,TextXAlignment=Enum.TextXAlignment.Left,TextColor3=Color3.fromRGB(235,235,242),Text="VENICE · WEAK LEGACY 2"},B)
-local lvl=mk("TextLabel",{Size=UDim2.new(0,230,0,14),Position=UDim2.fromOffset(48,24),BackgroundTransparency=1,Font=Enum.Font.Gotham,TextSize=10,TextXAlignment=Enum.TextXAlignment.Left,TextColor3=Color3.fromRGB(120,120,138),Text="RightShift = masquer · v4"},B)
+local lvl=mk("TextLabel",{Size=UDim2.new(0,230,0,14),Position=UDim2.fromOffset(48,24),BackgroundTransparency=1,Font=Enum.Font.Gotham,TextSize=10,TextXAlignment=Enum.TextXAlignment.Left,TextColor3=Color3.fromRGB(120,120,138),Text="RightShift = masquer · v4.1"},B)
 task.spawn(function() while ok() do local ls=LP:FindFirstChild("leaderstats") local l=ls and (ls:FindFirstChild("Level") or ls:FindFirstChild("Lvl"))
- lvl.Text="RightShift = masquer · "..(l and ("Niv. "..tostring(l.Value)) or "v4") task.wait(1.5) end end)
+ lvl.Text="RightShift = masquer · "..(l and ("Niv. "..tostring(l.Value)) or "v4.1") task.wait(1.5) end end)
 local fab=mk("TextButton",{Size=UDim2.fromOffset(44,44),Position=UDim2.new(1,-60,.5,0),BackgroundColor3=Color3.fromRGB(18,18,24),Font=Enum.Font.GothamBold,TextSize=18,TextColor3=AC,Text="V",BorderSizePixel=0,Visible=false},sg)
 Instance.new("UICorner",fab).CornerRadius=UDim.new(1,0)
 local X=mk("TextButton",{Size=UDim2.fromOffset(28,28),Position=UDim2.new(1,-40,0,8),BackgroundColor3=Color3.fromRGB(28,28,36),Font=Enum.Font.GothamBold,TextSize=14,TextColor3=Color3.fromRGB(190,190,205),Text="×",BorderSizePixel=0},B)
@@ -212,10 +212,10 @@ do local dr,s0,o0
   M.Position=UDim2.new(o0.X.Scale,o0.X.Offset+i.Position.X-s0.X,o0.Y.Scale,o0.Y.Offset+i.Position.Y-s0.Y) end end)
  UI.InputEnded:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then dr=false end end) end
 local sd=mk("Frame",{Size=UDim2.new(0,126,1,-44),Position=UDim2.fromOffset(0,44),BackgroundColor3=Color3.fromRGB(16,16,21),BorderSizePixel=0},M)
-local sl=mk("UIListLayout",{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder},sd)
+mk("UIListLayout",{Padding=UDim.new(0,3),SortOrder=Enum.SortOrder.LayoutOrder},sd)
 mk("UIPadding",{PaddingTop=UDim.new(0,9),PaddingLeft=UDim.new(0,9),PaddingRight=UDim.new(0,9)},sd)
-local CT=mk("Frame",{Size=UDim2.new(1,-126,1,-44),Position=UDim.fromOffset(126,44),BackgroundTransparency=1},M)
-local TABS={} local od=0 local function nx() od+=1 return od end
+local CT=mk("Frame",{Size=UDim2.new(1,-126,1,-44),Position=UDim2.fromOffset(126,44),BackgroundTransparency=1},M)
+local od=0 local function nx() od+=1 return od end
 local function tab(nm) local b=mk("TextButton",{Size=UDim2.new(1,0,0,30),BackgroundColor3=Color3.fromRGB(22,22,29),BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=Color3.fromRGB(175,175,192),TextXAlignment=Enum.TextXAlignment.Left,Text="   "..nm,LayoutOrder=nx()},sd)
  Instance.new("UICorner",b).CornerRadius=UDim.new(0,7)
  local sc=mk("ScrollingFrame",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,BorderSizePixel=0,ScrollBarThickness=3,CanvasSize=UDim2.new(),AutomaticCanvasSize=Enum.AutomaticSize.Y,Visible=false},CT)
@@ -234,11 +234,11 @@ local function tog(par,nm,k) local f=mk("Frame",{Size=UDim2.new(1,0,0,32),Backgr
  local kn=mk("Frame",{Size=UDim2.fromOffset(16,16),Position=UDim2.fromOffset(2,2),BackgroundColor3=Color3.fromRGB(150,150,166),BorderSizePixel=0},sw)
  Instance.new("UICorner",kn).CornerRadius=UDim.new(1,0)
  local bt=mk("TextButton",{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,Text=""},f)
- local function pt2(a) local on=S[k]
+ local function p2(a) local on=S[k]
   local kp=on and UDim2.fromOffset(20,2) or UDim2.fromOffset(2,2) local c1=on and AC or Color3.fromRGB(44,44,54) local c2=on and Color3.new(1,1,1) or Color3.fromRGB(150,150,166)
   if a then TS:Create(kn,TweenInfo.new(.14),{Position=kp,BackgroundColor3=c2}):Play() TS:Create(sw,TweenInfo.new(.14),{BackgroundColor3=c1}):Play()
   else kn.Position=kp kn.BackgroundColor3=c2 sw.BackgroundColor3=c1 end end
- pt[k]=pt2 bt.MouseButton1Click:Connect(function() S[k]=not S[k] pt2(true) sv() end) pt2(false) end
+ pt[k]=p2 bt.MouseButton1Click:Connect(function() S[k]=not S[k] p2(true) sv() end) p2(false) end
 local function btn(par,nm,cb) local f=mk("Frame",{Size=UDim2.new(1,0,0,30),BackgroundTransparency=1,LayoutOrder=nx()},par)
  local b=mk("TextButton",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(22,22,28),BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=Color3.fromRGB(200,200,212),Text=nm,AutoButtonColor=false},f)
  Instance.new("UICorner",b).CornerRadius=UDim.new(0,7) b.MouseButton1Click:Connect(function() pcall(cb) end) end
@@ -251,10 +251,10 @@ local function sld(par,nm,k,mn,mx) local f=mk("Frame",{Size=UDim2.new(1,0,0,42),
  Instance.new("UICorner",fl).CornerRadius=UDim.new(1,0)
  local function st(x) local a=math.clamp((x-tk.AbsolutePosition.X)/tk.AbsoluteSize.X,0,1)
   S[k]=math.floor(mn+a*(mx-mn)+.5) fl.Size=UDim2.fromScale(a,1) lb.Text=("%s · %d"):format(nm,S[k]) end
- local dr2=false
- tk.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then dr2=true st(i.Position.X) end end)
- UI.InputChanged:Connect(function(i) if dr2 and i.UserInputType==Enum.UserInputType.MouseMovement then st(i.Position.X) end end)
- UI.InputEnded:Connect(function(i) if dr2 and i.UserInputType==Enum.UserInputType.MouseButton1 then dr2=false sv() end end) end
+ local d2=false
+ tk.InputBegan:Connect(function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then d2=true st(i.Position.X) end end)
+ UI.InputChanged:Connect(function(i) if d2 and i.UserInputType==Enum.UserInputType.MouseMovement then st(i.Position.X) end end)
+ UI.InputEnded:Connect(function(i) if d2 and i.UserInputType==Enum.UserInputType.MouseButton1 then d2=false sv() end end) end
 local function tbx(par,nm,k) local f=mk("Frame",{Size=UDim2.new(1,0,0,30),BackgroundTransparency=1,LayoutOrder=nx()},par)
  local t=mk("TextBox",{Size=UDim2.fromScale(1,1),BackgroundColor3=Color3.fromRGB(22,22,28),BorderSizePixel=0,Font=Enum.Font.GothamMedium,TextSize=12,TextColor3=Color3.fromRGB(200,200,212),PlaceholderText=nm,PlaceholderColor3=Color3.fromRGB(104,104,120),Text=S[k],ClearTextOnFocus=false},f)
  Instance.new("UICorner",t).CornerRadius=UDim.new(0,7) t.FocusLost:Connect(function() S[k]=t.Text sv() end) return t end
@@ -304,7 +304,7 @@ local BOSS={"rengoku","gyutaro","tokito","muichiro","shinobu","obanai","rui","ta
 local TRAIN={"water trainer","flame trainer","thunder trainer","mist trainer","sound trainer","serpent trainer","stone trainer","wind trainer","insect trainer","love trainer","moon trainer","trainer"}
 local c6=tab("Téléports")
 sec(c6,"BOSS")
-for _,b in ipairs(BOSS) do btn(c6,b:gsub("^%l",string.upper),function()
+for _,b in ipairs(BOSS) do btn(c6,(b:gsub("^%l",string.upper)),function()
  local m=find(b) if m then tele(m.HumanoidRootPart.Position+Vector3.new(0,3,0)) nt("TP "..m.Name) else nt(b.." introuvable") end end) end
 sec(c6,"ENTRAÎNEURS")
 for _,b in ipairs(TRAIN) do btn(c6,b,function()
@@ -326,10 +326,14 @@ sec(c7,"HUB")
 btn(c7,"Masquer (RightShift)",hide)
 btn(c7,"Unload",function() sv() getgenv().VL2G=-1 sg:Destroy() getgenv().VL2=nil end)
 
-UI.InputBegan:Connect(function(i,bz) if bz or not ok() then return end
- if i.KeyCode==Enum.KeyCode.RightShift then if M.Visible then hide() else show() end end end)
-
 TABS["Combat"].b.BackgroundColor3=Color3.fromRGB(30,42,60) TABS["Combat"].b.TextColor3=AC TABS["Combat"].sc.Visible=true
-nt("Venice v4 chargé — RightShift pour masquer")
+end)
+
+if not uok then err("UI: "..tostring(uerr)) end
+
+UI.InputBegan:Connect(function(i,bz) if bz or not ok() or not M then return end
+ if i.KeyCode==Enum.KeyCode.RightShift then if M.Visible then M.Visible=false else M.Visible=true end end end)
+
+nt("Venice v4.1 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then warn("[VENICE] "..msg) err(msg) end
