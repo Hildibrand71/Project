@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v5 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v6 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local TS=game:GetService("TweenService")
@@ -19,7 +19,7 @@ local function err(m)
  l.Size=UDim2.fromOffset(440,130) l.Position=UDim2.new(.5,-220,.5,-65)
  l.BackgroundColor3=Color3.fromRGB(45,10,10) l.TextSize=11 l.TextWrapped=true
  l.Font=Enum.Font.Code l.TextColor3=Color3.fromRGB(255,170,170)
- l.Text="ERREUR à l'étape ["..STEP.."]\n"..tostring(m) l.Parent=es
+ l.Text="ERREUR ["..STEP.."]\n"..tostring(m) l.Parent=es
  local c=Instance.new("UICorner") c.CornerRadius=UDim.new(0,10) c.Parent=l
  warn("[VENICE]["..STEP.."] "..tostring(m))
  task.delay(60,function() es:Destroy() end)
@@ -27,9 +27,11 @@ end
 local good,msg=xpcall(function()
 
 local AC=Color3.fromRGB(78,168,255)
-local S={Farm=false,Atk=false,Skill=false,Aura=false,Bring=false,IK=false,HF=true,ESPm=false,ESPp=false,
- Quest=false,Dung=false,Train=false,Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,
- FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=900,Hits=8,Off=5,Hgt=2,FS=90}
+local S={Farm=false,Atk=false,RealClick=true,Skill=false,Aura=false,Bring=false,BringAll=false,
+ IK=false,HF=true,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,
+ Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,
+ FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=900,Hits=8,Off=5,Hgt=2,FS=90,
+ AtkMs=150,BringR=150,BringMax=10,BringMs=800}
 local pt,fb,M,TABS={},nil,nil,{}
 local API={}
 local sg=Instance.new("ScreenGui")
@@ -76,9 +78,33 @@ RS.RenderStepped:Connect(function()
  r.AssemblyLinearVelocity=Vector3.zero
  r.CFrame=CFrame.new(pin)
 end)
-local function tele(p)
- pin=p pu=os.clock()+0.35
- task.delay(.4,function() if os.clock()>=pu then pin=nil end end)
+
+-- TP par paliers (anti rollback)
+local function tele(pos)
+ local r=R()
+ if not r then return end
+ local from=r.Position
+ local dist=(pos-from).Magnitude
+ if dist>400 then
+  local steps=math.clamp(math.ceil(dist/180),2,40)
+  for i=1,steps do
+   local rr=R()
+   if not rr then return end
+   rr.AssemblyLinearVelocity=Vector3.zero
+   rr.CFrame=CFrame.new(from:Lerp(pos,i/steps))
+   task.wait(.02)
+  end
+ end
+ pin=pos
+ pu=os.clock()+.7
+ for _=1,10 do
+  local rr=R()
+  if not rr then break end
+  rr.AssemblyLinearVelocity=Vector3.zero
+  rr.CFrame=CFrame.new(pos)
+  task.wait(.03)
+ end
+ task.delay(.8,function() if os.clock()>=pu then pin=nil end end)
 end
 
 STEP="scan"
@@ -100,12 +126,12 @@ local function scan()
  MC=o
 end
 task.spawn(function() while ok() do scan() task.wait(1.2) end end)
-local function mobs(v)
+local function mobs(v,raw)
  local o={}
  for _,m in ipairs(MC) do
   local h=m:FindFirstChild("HumanoidRootPart")
   if h and (v or h.Position.Y>=-60) then
-   if S.F=="" or m.Name:lower():find(S.F:lower(),1,true) then table.insert(o,m) end
+   if raw or S.F=="" or m.Name:lower():find(S.F:lower(),1,true) then table.insert(o,m) end
   end
  end
  return o
@@ -124,9 +150,14 @@ local function find(kw)
 end
 
 STEP="combat"
+local lastAtk=0
 local function atk()
- local t=T() if not t then return false end
- if mouse1click then pcall(mouse1click) end
+ local now=os.clock()
+ if now-lastAtk < S.AtkMs/1000 then return false end
+ local t=T()
+ if not t then return false end
+ lastAtk=now
+ if S.RealClick and mouse1click then pcall(mouse1click) end
  pcall(function() t:Activate() end)
  for _,d in ipairs(t:GetDescendants()) do
   if d:IsA("RemoteEvent") then pcall(function() d:FireServer() end) end
@@ -183,6 +214,7 @@ task.spawn(function()
   task.wait(.3)
  end
 end)
+
 task.spawn(function()
  while ok() do
   if S.Farm then
@@ -190,18 +222,23 @@ task.spawn(function()
    if m and m.HumanoidRootPart then
     local r=R()
     if r then
-     local p=m.HumanoidRootPart.Position
-     local o=r.Position-p
+     local mp=m.HumanoidRootPart.Position
+     local o=r.Position-mp
      if o.Magnitude<.1 then o=Vector3.new(0,0,1) end
-     pin=p+o.Unit*S.Off+Vector3.new(0,S.Hgt,0)
-     pu=os.clock()+.3
-     if S.Atk then atk() hit(m) end
+     local dest=mp+o.Unit*S.Off+Vector3.new(0,S.Hgt,0)
+     if (dest-r.Position).Magnitude>200 then
+      tele(dest)
+     else
+      pin=dest pu=os.clock()+.35
+     end
+     if S.Atk and atk() then hit(m) end
     end
    end
   end
-  task.wait(.1)
+  task.wait(.08)
  end
 end)
+
 task.spawn(function()
  local i=0
  while ok() do
@@ -220,42 +257,50 @@ task.spawn(function()
     end
    end
   end
-  task.wait(.35)
+  task.wait(.4)
  end
 end)
+
 task.spawn(function()
+ local ai=0
  while ok() do
   if S.Aura then
    local r=R()
    if r then
+    local list={}
     for _,m in ipairs(mobs(false)) do
-     if (m.HumanoidRootPart.Position-r.Position).Magnitude<=S.AR then
-      atk() hit(m) task.wait(.04)
-     end
+     if (m.HumanoidRootPart.Position-r.Position).Magnitude<=S.AR then table.insert(list,m) end
+    end
+    if #list>0 then
+     ai=(ai%#list)+1
+     local m=list[ai]
+     if atk() then hit(m) end
     end
    end
   end
-  task.wait(.25)
+  task.wait(.06)
  end
 end)
+
 task.spawn(function()
  while ok() do
   if S.Bring then
    local r=R()
    if r then
     local n=0
-    for _,m in ipairs(mobs(false)) do
-     if n>=12 then break end
-     if m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<300 then
-      m.HumanoidRootPart.CFrame=r.CFrame*CFrame.new(math.random(-12,12),2,math.random(-12,12))
+    for _,m in ipairs(mobs(false,S.BringAll)) do
+     if n>=S.BringMax then break end
+     if m.HumanoidRootPart and (m.HumanoidRootPart.Position-r.Position).Magnitude<=S.BringR then
+      m.HumanoidRootPart.CFrame=r.CFrame*CFrame.new(math.random(-10,10),2,math.random(-10,10))
       n+=1
      end
     end
    end
   end
-  task.wait(.6)
+  task.wait(S.BringMs/1000)
  end
 end)
+
 task.spawn(function()
  while ok() do
   local h=H()
@@ -467,7 +512,7 @@ local function hop()
 end
 
 STEP="config"
-local CF="vl2_v5.json"
+local CF="vl2_v6.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -498,8 +543,8 @@ end
 
 STEP="ui:window"
 M=new("Frame",sg)
-M.Size=UDim2.fromOffset(520,340)
-M.Position=UDim2.new(.5,-260,.5,-170)
+M.Size=UDim2.fromOffset(520,352)
+M.Position=UDim2.new(.5,-260,.5,-176)
 M.BackgroundColor3=Color3.fromRGB(13,13,18)
 M.BorderSizePixel=0
 M.ClipsDescendants=true
@@ -547,16 +592,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v5"
-
-task.spawn(function()
- while ok() do
-  local ls=LP:FindFirstChild("leaderstats")
-  local l=ls and (ls:FindFirstChild("Level") or ls:FindFirstChild("Lvl"))
-  sub.Text="RightShift = masquer · "..(l and ("Niv. "..tostring(l.Value)) or "v5")
-  task.wait(1.5)
- end
-end)
+sub.Text="RightShift = masquer · v6"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -582,10 +618,8 @@ X.BorderSizePixel=0
 corner(X,7)
 
 local function hide() M.Visible=false fab.Visible=true end
-local function show() M.Visible=true fab.Visible=false end
-API.hide=hide
 X.MouseButton1Click:Connect(hide)
-fab.MouseButton1Click:Connect(show)
+fab.MouseButton1Click:Connect(function() M.Visible=true fab.Visible=false end)
 
 STEP="ui:drag"
 local dr,s0,o0=false,nil,nil
@@ -822,19 +856,49 @@ end
 
 STEP="ui:combat"
 local c1=tab("Combat")
+local stat=new("TextLabel",c1)
+stat.Size=UDim2.new(1,0,0,18)
+stat.BackgroundTransparency=1
+stat.Font=Enum.Font.Code
+stat.TextSize=10
+stat.TextXAlignment=Enum.TextXAlignment.Left
+stat.TextColor3=Color3.fromRGB(120,200,150)
+stat.LayoutOrder=nx()
+stat.Text="cible : -"
+task.spawn(function()
+ while ok() do
+  local m=near(400)
+  local r=R()
+  if m and r then
+   stat.Text=("cible : %s · %d studs"):format(m.Name,math.floor((m.HumanoidRootPart.Position-r.Position).Magnitude))
+  else
+   stat.Text="cible : -"
+  end
+  task.wait(.5)
+ end
+end)
 sec(c1,"AUTOMATISATION")
 tog(c1,"Auto Farm","Farm")
 tog(c1,"Auto Attack","Atk")
+tog(c1,"Clic souris réel","RealClick")
 tog(c1,"Auto Skill","Skill")
 tog(c1,"Kill Aura","Aura")
-tog(c1,"Attirer les mobs","Bring")
 sec(c1,"CIBLAGE")
 fb=tbx(c1,"Nom du mob","F")
 btn(c1,"Cibler le mob le plus proche",function() API.tpNear() end)
 btn(c1,"Effacer le filtre",function() S.F="" if fb then fb.Text="" end end)
+sld(c1,"Délai d'attaque (ms)","AtkMs",60,1000)
 sld(c1,"Portée de farm","FD",20,400)
 sld(c1,"Distance","Off",2,20)
 sld(c1,"Hauteur","Hgt",-5,15)
+
+STEP="ui:bring"
+sec(c1,"ATTRACTION")
+tog(c1,"Attirer les mobs","Bring")
+tog(c1,"Tout attirer (ignore le filtre)","BringAll")
+sld(c1,"Rayon d'attraction","BringR",30,600)
+sld(c1,"Nombre max","BringMax",1,40)
+sld(c1,"Intervalle (ms)","BringMs",300,3000)
 
 STEP="ui:ik"
 local c2=tab("Insta Kill")
@@ -911,10 +975,7 @@ end)
 sec(c7,"HUB")
 btn(c7,"Masquer (RightShift)",function() hide() end)
 btn(c7,"Unload",function()
- sv()
- getgenv().VL2G=-1
- sg:Destroy()
- getgenv().VL2=nil
+ sv() getgenv().VL2G=-1 sg:Destroy() getgenv().VL2=nil
 end)
 
 STEP="ui:finish"
@@ -992,6 +1053,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v5 chargé — RightShift pour masquer")
+nt("Venice v6 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
