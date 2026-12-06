@@ -1,4 +1,4 @@
---== WEAK LEGACY 2 | VENICE v15 | RightShift = masquer ==--
+--== WEAK LEGACY 2 | VENICE v16 | RightShift = masquer ==--
 local P=game:GetService("Players")
 local UI=game:GetService("UserInputService")
 local VIM=game:GetService("VirtualInputManager")
@@ -29,14 +29,15 @@ end
 local good,msg=xpcall(function()
 
 local AC=Color3.fromRGB(78,168,255)
-local S={Farm=false,Atk=false,Equip=true,Skill=false,Aura=false,Bring=false,BringAll=false,
- IK=false,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,
+local S={Farm=false,Equip=true,Skill=false,Aura=false,Bring=false,BringAll=false,
+ IK=false,ESPm=false,ESPp=false,Quest=false,Dung=false,Train=false,qTaken="",
  Noclip=false,AFK=false,IJ=false,Fly=false,Spin=false,Claim=false,qIdx=1,
  FD=140,AR=45,WS=32,JP=60,F="",Pct=10,Dep=400,Off=6,Hgt=1,FS=90,
  AtkMs=160,HitMs=60,Mult=1,BringR=150,BringMax=10,BringMs=800,Keys="1,2,3,4"}
 local pt,fb,M,TABS={},nil,nil,{}
 local API={}
 local LAST=""
+local DPH=0
 local sg=Instance.new("ScreenGui")
 sg.Name="VL2" sg.ResetOnSpawn=false sg.IgnoreGuiInset=true sg.DisplayOrder=999 sg.Parent=PG
 getgenv().VL2=sg
@@ -44,7 +45,7 @@ getgenv().VL2=sg
 local function nt(t)
  local n=Instance.new("TextLabel")
  n.Size=UDim2.fromOffset(250,32) n.Position=UDim2.new(.5,-125,1,-95)
- n.BackgroundColor3=Color3.fromRGB(20,20,26) n.TextSize=12 n.Font=Enum.Font.GothamMedium
+ n.BackgroundColor3=Color3.fromRGB(20,20,26) n.TextSize=12 n.Font=Enum.GothamMedium
  n.TextColor3=Color3.fromRGB(235,235,240) n.Text=t n.ZIndex=60 n.Parent=PG
  local c=Instance.new("UICorner") c.CornerRadius=UDim.new(0,8) c.Parent=n
  task.delay(2.2,function()
@@ -82,18 +83,12 @@ RS.RenderStepped:Connect(function()
  r.CFrame=pin
 end)
 
--- lookAt sûr, gère le regard vers le bas et l'axe vertical pur
 local function lookAtSafe(from,to)
  local d=to-from
- if d.Magnitude<0.6 then
-  return CFrame.lookAt(from,from+Vector3.new(0,-1,0.1))
- end
- if math.abs(d.X)<0.08 and math.abs(d.Z)<0.08 then
-  return CFrame.lookAt(from,to+Vector3.new(0.1,0,0.1))
- end
+ if d.Magnitude<0.6 then return CFrame.lookAt(from,from+Vector3.new(0,-1,0.1)) end
+ if math.abs(d.X)<0.08 and math.abs(d.Z)<0.08 then return CFrame.lookAt(from,to+Vector3.new(0.1,0,0.1)) end
  return CFrame.lookAt(from,to)
 end
-
 local function clickAt(worldPos)
  local cam=workspace.CurrentCamera
  if not cam then return false end
@@ -125,31 +120,33 @@ local function keyPress(code)
   VIM:SendKeyEvent(false,code,false,game)
  end)
 end
+
+-- TP par paliers fins, verrouillage long
 local function tele(cf)
  local r=R()
  if not r then return end
  local dest=cf.Position
  local from=r.Position
  local dist=(dest-from).Magnitude
- if dist>400 then
-  local steps=math.clamp(math.ceil(dist/180),2,40)
+ if dist>120 then
+  local steps=math.clamp(math.ceil(dist/100),2,70)
   for i=1,steps do
    local rr=R()
    if not rr then return end
    rr.AssemblyLinearVelocity=Vector3.zero
    rr.CFrame=CFrame.new(from:Lerp(dest,i/steps))
-   task.wait(.02)
+   task.wait(.03)
   end
  end
- pin=cf pu=os.clock()+.7
- for _=1,10 do
+ pin=cf pu=os.clock()+1.2
+ for _=1,22 do
   local rr=R()
   if not rr then break end
   rr.AssemblyLinearVelocity=Vector3.zero
   rr.CFrame=cf
   task.wait(.03)
  end
- task.delay(.8,function() if os.clock()>=pu then pin=nil end end)
+ task.delay(1.3,function() if os.clock()>=pu then pin=nil end end)
 end
 
 STEP="scan"
@@ -214,40 +211,46 @@ end
 
 STEP="dmg"
 local tr=setmetatable({},{__mode="k"})
-
 local function ensure(m)
  local h=m:FindFirstChildOfClass("Humanoid")
  if not h then return nil end
  local e=tr[m]
  if not e or e.mx~=h.MaxHealth then
-  e={mx=h.MaxHealth,dmg=0,seen=h.Health,d=false}
+  e={mx=h.MaxHealth,dmg=0,hpDrop=0,hits=0,lastDC=0,d=false}
   tr[m]=e
  end
- if h.Health>e.seen then e.seen=h.Health end
- if e.dmg>0 and h.Health>=e.mx*0.999 and e.seen<e.mx*0.999 then
-  e.dmg=0 e.d=false e.seen=h.Health
+ if e.dmg>0 and h.Health>=e.mx*0.999 and e.hpDrop>0 and h.Health>e.mx*0.999 then
+  e.dmg=0 e.hpDrop=0 e.hits=0 e.d=false
  end
  return e,h
 end
-
+-- DC = compteur de coups ; on estime les dégâts
 local function sample(m)
  local e,h=ensure(m)
- if not e then return 0 end
- local cand=e.mx-h.Health
+ if not e or e.mx<=0 then return 0 end
+ local drop=e.mx-h.Health
+ if drop>e.hpDrop then
+  local delta=drop-e.hpDrop
+  e.hpDrop=drop
+  if e.hits>0 and delta>0 then
+   local d=delta/e.hits
+   DPH = DPH>0 and (DPH*0.7+d*0.3) or d
+  end
+ end
  local dc=m:FindFirstChild("DC")
  if dc and dc:IsA("ValueBase") then
-  local v=tonumber(dc.Value)
-  if v and v>cand then cand=v end
+  local v=tonumber(dc.Value) or 0
+  if v>e.lastDC then e.hits=e.hits+(v-e.lastDC) e.lastDC=v end
  end
+ local share=0
  local ds=m:FindFirstChild("DamageShare")
  if ds then
   local v=ds:FindFirstChild(tostring(LP.UserId)) or ds:FindFirstChild(LP.Name)
-  if v and v:IsA("ValueBase") then
-   local n=tonumber(v.Value)
-   if n and n>cand then cand=n end
-  end
+  if v and v:IsA("ValueBase") then share=tonumber(v.Value) or 0 end
  end
- if cand>e.dmg then e.dmg=cand end
+ local perHit = DPH>0 and DPH or (e.mx*0.005)
+ local est=math.max(e.hpDrop,share,e.hits*perHit)
+ if est>e.dmg then e.dmg=est end
  return e.dmg
 end
 local function dmgPct(m)
@@ -278,6 +281,7 @@ if hookmetamethod then
 end
 local ATTACK=RS2:FindFirstChild("Remotes") and RS2.Remotes:FindFirstChild("Attack")
 local SWORD=RS2:FindFirstChild("Events") and RS2.Events:FindFirstChild("SwordCombat")
+local QUIT=RS2:FindFirstChild("Events") and RS2.Events:FindFirstChild("QuestQuit")
 
 STEP="kill"
 local function kill(m)
@@ -411,6 +415,10 @@ local function questMobs()
  end
  return nil
 end
+local function quitQuest()
+ if QUIT then pcall(function() QUIT:FireServer() end) end
+ task.wait(.6)
+end
 local function interact(p)
  local n=p.Parent
  local pos=nil
@@ -421,7 +429,7 @@ local function interact(p)
   if hrp then pos=hrp.Position break end
   n=n.Parent
  end
- if pos then tele(CFrame.new(pos+Vector3.new(0,3,0))) task.wait(.35) end
+ if pos then tele(CFrame.new(pos+Vector3.new(0,3,0))) task.wait(.7) end
  if p:IsA("ProximityPrompt") then
   if fireproximityprompt then pcall(fireproximityprompt,p)
   else pcall(function()
@@ -440,28 +448,41 @@ task.spawn(function()
  while ok() do
   if S.Quest then
    local qm=questMobs()
+   local list,lvl=eligible()
+   local want=list[S.qIdx]
    if qm then
-    if S.F~=qm then S.F=qm if fb then fb.Text=qm end end
-    S.Farm=true
-    if pt.Farm then pt.Farm(true) end
-    if os.clock()-lastRef>15 then
-     lastRef=os.clock()
-     local l=eligible()
-     local d=l[S.qIdx]
-     if d then interact(d.p) end
+    local wrong=false
+    if S.qTaken=="" then
+     wrong=true
+    elseif want and not qm:lower():find(S.F:lower(),1,true) and S.F~="" and qm~=S.F then
+     wrong=true
+    end
+    if wrong then
+     nt("Quête non conforme → abandon")
+     quitQuest()
+     S.qTaken=""
+     S.F=""
+     if fb then fb.Text="" end
+     task.wait(.8)
+    else
+     S.Farm=true
+     if pt.Farm then pt.Farm(true) end
+     if os.clock()-lastRef>15 then
+      lastRef=os.clock()
+      if want then interact(want.p) end
+     end
     end
    else
-    local list,lvl=eligible()
-    if #list>0 then
-     if S.qIdx>#list then S.qIdx=1 end
-     local d=list[S.qIdx]
-     interact(d.p)
+    S.qTaken=""
+    if want then
+     interact(want.p)
      task.wait(1.4)
      local got=questMobs()
      if got then
       S.F=got
       if fb then fb.Text=got end
-      nt("Quête "..d.nm)
+      S.qTaken=want.nm
+      nt("Quête "..want.nm)
       S.Farm=true
       if pt.Farm then pt.Farm(true) end
       lastRef=os.clock()
@@ -543,7 +564,7 @@ task.spawn(function()
      local cf=lookAtSafe(dest,mp+Vector3.new(0,1.5,0))
      if (dest-r.Position).Magnitude>200 then tele(cf)
      else pin=cf pu=os.clock()+.35 end
-     if S.Atk then atk(m) end
+     atk(m)
     end
    end
   end
@@ -575,7 +596,7 @@ task.spawn(function()
      ai=(ai%#l)+1
      local m=l[ai]
      r.CFrame=lookAtSafe(r.Position,m.HumanoidRootPart.Position+Vector3.new(0,1.5,0))
-     if atk(m) then end
+     atk(m)
     end
    end
   end
@@ -693,18 +714,13 @@ local function push(o,...)
 end
 local function buildReport()
  local o={}
- push(o,"== VENICE SCAN v15 ==")
- push(o,"niveau:",playerLevel())
+ push(o,"== VENICE SCAN v16 ==")
+ push(o,"niveau:",playerLevel(),"DPH estimé:",string.format("%.2f",DPH))
+ push(o,"QuestMobs:",tostring(LP:GetAttribute("QuestMobs")),"qTaken:",S.qTaken)
  local m=near(1200)
  if m then
   local e=ensure(m)
-  push(o,"mob:",m.Name,"max:",e and e.mx or "?","dmg max:",e and e.dmg or 0,"pct:",string.format("%.2f",dmgPct(m)))
-  local dc=m:FindFirstChild("DC")
-  push(o,"DC brut:",dc and tostring(dc.Value) or "absent")
-  local h=m:FindFirstChildOfClass("Humanoid")
-  push(o,"PV:",h and (h.Health.."/"..h.MaxHealth) or "?")
-  local ds=m:FindFirstChild("DamageShare")
-  if ds then for _,c in ipairs(ds:GetChildren()) do push(o,"  ",c.Name,"=",tostring(c.Value)) end end
+  push(o,"mob:",m.Name,"max:",e.mx,"dmg:",e.dmg,"coups:",e.hits,"hpDrop:",e.hpDrop)
  end
  return table.concat(o,"\n")
 end
@@ -718,7 +734,7 @@ local function deliver(txt,label)
 end
 
 STEP="config"
-local CF="vl2_v15.json"
+local CF="vl2_v16.json"
 local function sv()
  if not writefile then return end
  local o,e=pcall(function() return HS:JSONEncode(S) end)
@@ -798,7 +814,7 @@ sub.Font=Enum.Font.Gotham
 sub.TextSize=10
 sub.TextXAlignment=Enum.TextXAlignment.Left
 sub.TextColor3=Color3.fromRGB(120,120,138)
-sub.Text="RightShift = masquer · v15"
+sub.Text="RightShift = masquer · v16"
 
 local fab=new("TextButton",sg)
 fab.Size=UDim2.fromOffset(44,44)
@@ -1072,16 +1088,15 @@ task.spawn(function()
   local m=near(400)
   if m then
    local e=ensure(m)
-   stat.Text=("cible %s · dmg %d/%d (%.1f%%)"):format(m.Name,e and e.dmg or 0,e and e.mx or 0,e and ((e.dmg/e.mx)*100) or 0)
+   stat.Text=("cible %s · coups %d · dmg %.0f/%d (%.1f%%) · dph %.1f"):format(m.Name,e.hits,e.dmg,e.mx,(e.dmg/e.mx)*100,DPH)
   else
-   stat.Text="cible : -"
+   stat.Text=("cible : - · dph %.1f"):format(DPH)
   end
   task.wait(.3)
  end
 end)
 sec(c1,"AUTOMATISATION")
-tog(c1,"Auto Farm","Farm")
-tog(c1,"Auto Attack","Atk")
+tog(c1,"Auto Farm (attaque incluse)","Farm")
 tog(c1,"Auto équiper une arme","Equip")
 tog(c1,"Auto Skill","Skill")
 tog(c1,"Kill Aura","Aura")
@@ -1141,7 +1156,6 @@ sec(c2,"RÉGLAGES")
 sld(c2,"Profondeur de sortie","Dep",50,2000)
 btn(c2,"Calibrer les dégâts",function() API.calib() end)
 btn(c2,"Tuer la cible maintenant (test)",function() API.killNow() end)
-btn(c2,"Lire les dégâts sur la cible",function() API.dmg() end)
 
 STEP="ui:quest"
 local c3=tab("Quêtes")
@@ -1166,20 +1180,8 @@ end)
 sec(c3,"QUÊTES")
 tog(c3,"Auto Best Quest","Quest")
 btn(c3,"Prendre la quête adaptée","API.best")
+btn(c3,"Quitter la quête en cours",function() quitQuest() S.qTaken="" nt("Quête quittée") end)
 btn(c3,"Reset l'index",function() S.qIdx=1 nt("Index 1") end)
-btn(c3,"Diagnostic",function() API.diag() end)
-local diagOut=new("TextLabel",c3)
-diagOut.Size=UDim2.new(1,0,0,150)
-diagOut.BackgroundColor3=Color3.fromRGB(18,18,24)
-diagOut.BorderSizePixel=0
-diagOut.Font=Enum.Font.Code
-diagOut.TextSize=10
-diagOut.TextWrapped=true
-diagOut.TextXAlignment=Enum.TextXAlignment.Left
-diagOut.TextYAlignment=Enum.TextYAlignment.Top
-diagOut.TextColor3=Color3.fromRGB(170,200,170)
-diagOut.LayoutOrder=nx()
-diagOut.Text="diagnostic : -"
 
 STEP="ui:scan"
 local c9=tab("Scan")
@@ -1266,7 +1268,6 @@ TABS["Combat"].b.TextColor3=AC
 TABS["Combat"].sc.Visible=true
 API.curSel=curSel
 API.listHost=listHost
-API.diagOut=diagOut
 API.repOut=repOut
 end)
 
@@ -1344,29 +1345,6 @@ API.calib=function()
  local b1,b2,b3=snap()
  nt(("PV %s→%s | DC %s→%s | Share %s→%s"):format(a1,b1,a2,b2,a3,b3))
 end
-API.dmg=function()
- local m=near(600)
- if not m then nt("Aucun mob") return end
- local e=ensure(m)
- nt(("Dégâts max gardés : %d/%d · %.1f%% / seuil %d%%"):format(e.dmg,e.mx,(e.dmg/e.mx)*100,S.Pct))
-end
-API.diag=function()
- local out=API.diagOut
- if not out then return end
- local l={}
- l[#l+1]="niveau lu: "..playerLevel()
- local e,lv=eligible()
- l[#l+1]="éligibles: "..#e
- local m=near(1000)
- if m then
-  local t=ensure(m)
-  l[#l+1]="mob: "..m.Name
-  l[#l+1]="max: "..t.mx.." dmg: "..t.dmg
-  l[#l+1]="pct: "..string.format("%.2f",(t.dmg/t.mx)*100)
- end
- out.Text=table.concat(l,"\n")
- warn("[VENICE DIAG]\n"..out.Text)
-end
 API.best=function()
  local e=eligible()
  if #e==0 then nt("Aucune quête") return end
@@ -1407,6 +1385,6 @@ UI.InputBegan:Connect(function(i,bz)
 end)
 
 STEP="done"
-nt("Venice v15 chargé — RightShift pour masquer")
+nt("Venice v16 chargé — RightShift pour masquer")
 end,function(e) return tostring(e).."\n"..debug.traceback() end)
 if not good then err(msg) end
