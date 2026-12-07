@@ -1,948 +1,1264 @@
--- ============================================================
---  WL2 DUMPER v8.7 — COMPLET : signatures TPNPC + quetes reconstruites
--- ============================================================
-local VERSION = "8.7"
-print("[WL2 DUMPER v" .. VERSION .. "] demarrage")
+--!nocheck
+--[[ ============================================================
+     WL2 Dumper v11 - plan apparié, plancher de cadence,
+     conditions de validité, sortie exploitable par le hub
+     ============================================================ ]]
 
-local Players    = game:GetService("Players")
-local RS         = game:GetService("ReplicatedStorage")
+local PLACE = 18337464872
+local ABORT = false
+local START = os.clock()
+local LIMIT = 2700
+local PHASE_END = math.huge
+
+local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local SG         = game:GetService("StarterGui")
-local LP         = Players.LocalPlayer
+local RS = game:GetService("ReplicatedStorage")
+local Stats = game:GetService("Stats")
 
-local CFG = {
-    maxScripts = 2500, maxInstances = 60000, maxGui = 8000,
-    decompile = true, bytecode = true, constants = true, phaseTimeCap = 240,
-    mode = "diagonale", travelRange = 4000,
-    p8 = true, p9 = true, p10 = true, p11 = true,
-    p12 = true, p13 = true, p14 = true, p15 = true, p16 = true, p18 = true,
-    p19 = true, p20 = true,
-}
+local LP = Players.LocalPlayer
+local PG = LP:WaitForChild("PlayerGui")
 
-local function G(k)
-    local ok, g = pcall(function() return getgenv() end)
-    if ok and type(g) == "table" and type(rawget(g, k)) == "function" then return rawget(g, k) end
+local G = (getgenv and getgenv()) or _G
+local function gv(n)
+    local f = G[n]
+    if type(f) == "function" then return f end
+    local ok, v = pcall(function() return _G[n] end)
+    if ok and type(v) == "function" then return v end
+    local ok2, v2 = pcall(function() return getfenv()[n] end)
+    if ok2 and type(v2) == "function" then return v2 end
     return nil
 end
-local FS = { write = G("writefile"), append = G("appendfile"), mkdir = G("makefolder"), list = G("listfiles") }
-local API = {
-    decompile = G("decompile"), bytecode = G("getscriptbytecode"), constants = G("getconstants"),
-    scripts = G("getscripts"), modules = G("getloadedmodules"), nilinst = G("getnilinstances"),
-    isowner = G("isnetworkowner"), hookmt = G("hookmetamethod"), getmt = G("getrawmetatable"),
-    namemethod = G("getnamecallmethod"), readonly = G("setreadonly"), closure = G("newcclosure"),
-    clipboard = G("setclipboard"), scripthash = G("getscripthash"), readfile = G("readfile"),
-}
+local isNetworkOwner = gv("isnetworkowner")
+local decompileFn = gv("decompile")
+local identifyFn = gv("identifyexecutor")
 
-local BUF = {}
-local label, scroll
-local function notify(t, x)
-    pcall(function() SG:SetCore("SendNotification", { Title = t, Text = x, Duration = 6 }) end)
-end
-local function sanitize(s) return (tostring(s):gsub("[^%w%-_%.]", "_"):sub(1, 60)) end
+-- ---------------- panneau ----------------
+local gui = Instance.new("ScreenGui")
+gui.Name = "WL2Dump"
+gui.ResetOnSpawn = false
+gui.DisplayOrder = 99998
+gui.IgnoreGuiInset = true
+gui.Parent = PG
 
-local ROOT = "WL2Dump"
-local DIR  = ROOT .. "/" .. tostring(game.PlaceId) .. "_" .. sanitize(game.Name)
-local SUBDIRS = {"scripts","remotes","data","live","trees","gui","values","analysis","coverage","snapshots","assets"}
-local function ensureDirs()
-    if not FS.mkdir then return false end
-    pcall(FS.mkdir, ROOT)
-    pcall(FS.mkdir, DIR)
-    for _, s in ipairs(SUBDIRS) do pcall(FS.mkdir, DIR .. "/" .. s) end
-    return true
-end
-local hasFS = ensureDirs()
-local function write(rel, d) if hasFS and FS.write then pcall(FS.write, DIR .. "/" .. rel, tostring(d)) end end
-local function append(rel, d) if hasFS and FS.append then pcall(FS.append, DIR .. "/" .. rel, tostring(d) .. "\n") end end
+local panel = Instance.new("Frame")
+panel.Size = UDim2.fromOffset(580, 430)
+panel.Position = UDim2.fromOffset(24, 50)
+panel.BackgroundColor3 = Color3.fromRGB(10, 10, 13)
+panel.BorderSizePixel = 0
+panel.Parent = gui
+Instance.new("UICorner", panel).CornerRadius = UDim.new(0, 8)
 
-local function say(...)
-    local p = {}
-    for i = 1, select("#", ...) do p[i] = tostring((select(i, ...))) end
-    local line = table.concat(p, " ")
-    BUF[#BUF+1] = line
-    if label then
-        label.Text = table.concat(BUF, "\n")
-        if scroll then
-            local h = label.TextBounds.Y + 20
-            scroll.CanvasSize = UDim2.new(0, 0, 0, h)
-            scroll.CanvasPosition = Vector2.new(0, math.max(0, h - scroll.AbsoluteSize.Y + 20))
-        end
+local head = Instance.new("TextLabel")
+head.Size = UDim2.new(1, -140, 0, 26)
+head.Position = UDim2.fromOffset(10, 0)
+head.BackgroundTransparency = 1
+head.Font = Enum.Font.Code
+head.TextSize = 12
+head.TextXAlignment = Enum.TextXAlignment.Left
+head.TextColor3 = Color3.fromRGB(110, 200, 255)
+head.Text = "WL2 DUMPER v11 · pret"
+head.Parent = panel
+
+local stop = Instance.new("TextButton")
+stop.Size = UDim2.fromOffset(60, 22)
+stop.Position = UDim2.new(1, -70, 0, 4)
+stop.BackgroundColor3 = Color3.fromRGB(40, 20, 20)
+stop.BorderSizePixel = 0
+stop.Font = Enum.Font.Code
+stop.TextSize = 11
+stop.TextColor3 = Color3.fromRGB(255, 140, 140)
+stop.Text = "ARRET"
+stop.Parent = panel
+Instance.new("UICorner", stop).CornerRadius = UDim.new(0, 5)
+stop.MouseButton1Click:Connect(function() ABORT = true; head.Text = "arret demande…" end)
+
+local scroll = Instance.new("ScrollingFrame")
+scroll.Size = UDim2.new(1, -12, 1, -34)
+scroll.Position = UDim2.fromOffset(6, 28)
+scroll.BackgroundTransparency = 1
+scroll.BorderSizePixel = 0
+scroll.ScrollBarThickness = 3
+scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+scroll.CanvasSize = UDim2.fromOffset(0, 0)
+scroll.Parent = panel
+local lay = Instance.new("UIListLayout")
+lay.Padding = UDim.new(0, 1)
+lay.Parent = scroll
+
+local lines = {}
+local function say(fmt, ...)
+    local s = fmt
+    if select("#", ...) > 0 then
+        local ok, r = pcall(string.format, fmt, ...)
+        s = ok and r or fmt
     end
-    print(line)
-    append("log.txt", line)
-    if #BUF % 40 == 0 then task.wait() end
-end
-
-local function ser(v, d)
-    d = d or 0
-    local t = typeof(v)
-    if t == "string" then return string.format("%q", v) end
-    if t == "number" or t == "boolean" then return tostring(v) end
-    if t == "Instance" then return v:GetFullName() end
-    if t == "table" then
-        if d > 5 then return "{...}" end
-        local o, i = {}, 0
-        for k, val in pairs(v) do
-            i = i + 1
-            if i > 200 then o[#o+1] = "..." break end
-            o[#o+1] = ("%s = %s"):format(tostring(k), ser(val, d + 1))
-        end
-        return "{" .. table.concat(o, ", ") .. "}"
-    end
-    return tostring(v)
-end
-
-local function phase(name, fn)
-    say(("\n===== %s ====="):format(name))
-    local t0 = os.clock()
-    local ok, err = pcall(fn)
-    if not ok then
-        say("!! ECHEC : " .. tostring(err))
-        append("analysis/errors.txt", ("%s : %s"):format(name, tostring(err)))
-    end
-    say(("-- %s : %.1fs --"):format(name, os.clock() - t0))
-end
-
-local function hrp() local c = LP.Character; return c and c:FindFirstChild("HumanoidRootPart") end
-local function hum() local c = LP.Character; return c and c:FindFirstChildOfClass("Humanoid") end
-local function weapon() local c = LP.Character; local t = c and c:FindFirstChildOfClass("Tool"); return t and t.Name or "Katana" end
-local function CH() return workspace:FindFirstChild("CharactersAndNPCs") end
-local function ATK() local r = RS:FindFirstChild("Remotes"); return r and r:FindFirstChild("Attack") end
-
-local function waitAlive(maxs)
-    local t0 = os.clock()
-    while os.clock() - t0 < (maxs or 15) do
-        local h = hum()
-        if h and h.Health > 0 and hrp() then return true end
-        task.wait(0.3)
-    end
-    return false
-end
-
-local ORIGIN
-local function saveOrigin() local r = hrp(); if r then ORIGIN = r.CFrame end end
-local function backOrigin()
-    local r = hrp()
-    if r and ORIGIN then
-        r.Anchored = true
-        r.CFrame = ORIGIN
-        task.wait(0.12)
-        r.Anchored = false
+    pcall(print, s)
+    local l = Instance.new("TextLabel")
+    l.Size = UDim2.new(1, 0, 0, 13)
+    l.BackgroundTransparency = 1
+    l.Font = Enum.Font.Code
+    l.TextSize = 11
+    l.TextXAlignment = Enum.TextXAlignment.Left
+    l.TextColor3 = Color3.fromRGB(190, 195, 205)
+    l.Text = s
+    l.Parent = scroll
+    lines[#lines + 1] = l
+    if #lines > 600 then
+        local o = table.remove(lines, 1)
+        if o then o:Destroy() end
     end
 end
 
-local pin = { on = false, mob = nil, dist = 7, mode = "diagonale", az = 0, y = 0 }
-RunService.RenderStepped:Connect(function()
-    if not pin.on or not pin.mob or not pin.mob.Parent then return end
-    local r = hrp()
-    if not r then return end
-    local ok, p = pcall(function() return pin.mob:GetPivot() end)
-    if not ok or not p then return end
-    local fwd = p.LookVector
-    local dest, aim
-    if pin.mode == "dessous" then
-        dest = p.Position + fwd * (pin.dist * 0.7) - Vector3.new(0, 6, 0)
-        aim = p.Position + Vector3.new(0, 2, 0)
-    elseif pin.mode == "diagonale" then
-        dest = p.Position + fwd * (pin.dist * 0.7) - Vector3.new(0, 4, 0)
-        aim = p.Position + Vector3.new(0, 3, 0)
-    elseif pin.mode == "dessus" then
-        dest = p.Position + fwd * (pin.dist * 0.7) + Vector3.new(0, 7, 0)
-        aim = p.Position
-    elseif pin.mode == "arriere" then
-        dest = p.Position - fwd * pin.dist
-        aim = p.Position
-    else
-        dest = p.Position + fwd * pin.dist
-        aim = p.Position
-    end
-    dest = dest + Vector3.new(0, pin.y, 0)
-    r.CFrame = CFrame.lookAt(dest, aim)
-    r.AssemblyLinearVelocity = Vector3.zero
-end)
-
-local function blocking(m)
-    local ok, v = pcall(function() return m:GetAttribute("isBlocking") end)
-    return ok and v == true
+-- ---------------- fichiers ----------------
+local ROOT = "WL2Dump4/" .. tostring(game.PlaceId)
+local buf, done = {}, {}
+local function log(path, line)
+    local b = buf[path]
+    if not b then b = {}; buf[path] = b end
+    if #b < 8000 then b[#b + 1] = line end
 end
-
-local function mobList(minHP, maxHP)
-    local out = {}
-    local c = CH()
-    local me = hrp()
-    if not c or not me then return out end
-    for _, m in ipairs(c:GetChildren()) do
-        local h = m:FindFirstChildOfClass("Humanoid")
-        local ok, p = pcall(function() return m:GetPivot() end)
-        if h and h.Health > 0 and ok and p and m ~= LP.Character
-        and h.MaxHealth >= (minHP or 1) and h.MaxHealth <= (maxHP or 1e9) then
-            out[#out+1] = { m = m, h = h, d = (p.Position - me.Position).Magnitude }
-        end
-    end
-    table.sort(out, function(a, b) return a.d < b.d end)
-    return out
+local function flush(path)
+    local b = buf[path]
+    if not b or not writefile then return end
+    pcall(function() writefile(ROOT .. "/" .. path, table.concat(b, "\n")) end)
+    buf[path] = nil
+    done[path] = #b
 end
-
-local function swing()
-    local a = ATK()
-    if a then pcall(function() a:FireServer("M1", weapon(), false) end) end
-end
-
-local function waitHit(e, maxs)
-    local hp = e.h.Health
-    local t0 = os.clock()
-    while os.clock() - t0 < (maxs or 3) do
-        task.wait(0.08)
-        if e.h.Health < hp then return os.clock() - t0 end
-    end
-    return nil
-end
-
-local function oneHit(e)
-    local hp = e.h.Health
-    local blk = blocking(e.m)
-    swing()
-    waitHit(e, 3)
-    if e.h.Health == hp and e.h.Health > 0 and not blk then
-        swing()
-        waitHit(e, 3)
-    end
-    return hp - e.h.Health, blk
+local function status(text)
+    pcall(function() writefile(ROOT .. "/etat.txt", text .. "\n" .. os.date("%H:%M:%S")) end)
 end
 
 pcall(function()
-    local pg = LP:WaitForChild("PlayerGui", 10)
-    assert(pg)
-    local sg = Instance.new("ScreenGui")
-    sg.Name = "WL2Dumper"
-    sg.ResetOnSpawn = false
-    sg.DisplayOrder = 100000
-    sg.IgnoreGuiInset = true
-    sg.Parent = pg
-    local f = Instance.new("Frame")
-    f.Size = UDim2.new(0, 560, 0, 380)
-    f.Position = UDim2.new(0, 10, 0, 10)
-    f.BackgroundColor3 = Color3.fromRGB(12, 14, 19)
-    f.BorderSizePixel = 0
-    f.Parent = sg
-    local cn = Instance.new("UICorner")
-    cn.CornerRadius = UDim.new(0, 10)
-    cn.Parent = f
-    local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(1, 0, 0, 26)
-    bar.BackgroundColor3 = Color3.fromRGB(22, 26, 35)
-    bar.BorderSizePixel = 0
-    bar.Parent = f
-    local tt = Instance.new("TextLabel")
-    tt.Size = UDim2.new(1, -80, 1, 0)
-    tt.Position = UDim2.new(0, 8, 0, 0)
-    tt.BackgroundTransparency = 1
-    tt.Font = Enum.Font.GothamBold
-    tt.TextSize = 12
-    tt.TextColor3 = Color3.fromRGB(190, 210, 255)
-    tt.TextXAlignment = Enum.TextXAlignment.Left
-    tt.Text = "WL2 DUMPER v" .. VERSION
-    tt.Parent = bar
-    local cb = Instance.new("TextButton")
-    cb.Size = UDim2.new(0, 30, 0, 18)
-    cb.Position = UDim2.new(1, -36, 0, 4)
-    cb.BackgroundColor3 = Color3.fromRGB(40, 48, 64)
-    cb.BorderSizePixel = 0
-    cb.Font = Enum.Font.GothamBold
-    cb.TextSize = 11
-    cb.TextColor3 = Color3.fromRGB(220, 230, 255)
-    cb.Text = "cop"
-    cb.Parent = bar
-    local c3 = Instance.new("UICorner")
-    c3.CornerRadius = UDim.new(0, 4)
-    c3.Parent = cb
-    cb.MouseButton1Click:Connect(function()
-        if API.clipboard then pcall(API.clipboard, table.concat(BUF, "\n")) end
-    end)
-    scroll = Instance.new("ScrollingFrame")
-    scroll.Size = UDim2.new(1, -12, 1, -34)
-    scroll.Position = UDim2.new(0, 6, 0, 30)
-    scroll.BackgroundTransparency = 1
-    scroll.BorderSizePixel = 0
-    scroll.ScrollBarThickness = 5
-    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    scroll.Parent = f
-    label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, 0, 0, 0)
-    label.AutomaticSize = Enum.AutomaticSize.Y
-    label.BackgroundTransparency = 1
-    label.Font = Enum.Font.Code
-    label.TextSize = 11
-    label.TextWrapped = true
-    label.TextXAlignment = Enum.TextXAlignment.Left
-    label.TextYAlignment = Enum.TextYAlignment.Top
-    label.TextColor3 = Color3.fromRGB(215, 222, 235)
-    label.Text = ""
-    label.Parent = scroll
+    if makefolder then
+        if not isfolder or not isfolder("WL2Dump4") then makefolder("WL2Dump4") end
+        if not isfolder or not isfolder(ROOT) then makefolder(ROOT) end
+        for _, d in ipairs({ "scripts", "data", "gui" }) do
+            local p = ROOT .. "/" .. d
+            if not isfolder or not isfolder(p) then makefolder(p) end
+        end
+    end
 end)
 
-notify("WL2 DUMPER", "demarrage")
-saveOrigin()
+-- ---------------- utilitaires ----------------
+local function char()
+    local c = LP.Character
+    if not c or not c.Parent then return nil end
+    local h = c:FindFirstChildOfClass("Humanoid")
+    local r = c:FindFirstChild("HumanoidRootPart")
+    if not h or not r then return nil end
+    return c, h, r
+end
+local function root() local _, _, r = char(); return r end
 
-local okTop, errTop = xpcall(function()
+local function mobPos(m)
+    if not m or not m.Parent then return nil end
+    local ok, p = pcall(function() return m:GetPivot().Position end)
+    if ok and p then return p end
+    local pr = m.PrimaryPart or m:FindFirstChild("HumanoidRootPart")
+    if pr then return pr.Position end
+    return nil
+end
+local function ownerPart(m)
+    if not m then return nil end
+    local p = m.PrimaryPart or m:FindFirstChild("HumanoidRootPart")
+    if p then return p end
+    for _, d in ipairs(m:GetChildren()) do
+        if d:IsA("BasePart") then return d end
+    end
+    return nil
+end
+local function hum(m) return m and m:FindFirstChildOfClass("Humanoid") or nil end
 
-if hasFS then
-    write("WHERE.txt", DIR)
-    write("manifest.json", ("{\"schema\":\"wl2-dumper/v%s\",\"placeId\":%d,\"place\":%q}")
-        :format(VERSION, game.PlaceId, game.Name))
+local function median(t)
+    local n = #t
+    if n == 0 then return 0 end
+    local c = {}
+    for i = 1, n do c[i] = t[i] end
+    table.sort(c)
+    if n % 2 == 1 then return c[(n + 1) // 2] end
+    return (c[n // 2] + c[n // 2 + 1]) / 2
+end
+local function spread(t)
+    if #t == 0 then return 0, 0 end
+    local lo, hi = t[1], t[1]
+    for _, v in ipairs(t) do
+        if v < lo then lo = v end
+        if v > hi then hi = v end
+    end
+    return lo, hi
+end
+local function wilson(k, n)
+    if n == 0 then return 0 end
+    local p = k / n
+    local z = 1.96
+    local d = 1 + z * z / n
+    local c = p + z * z / (2 * n)
+    local m = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))
+    local r = (c - m) / d
+    if r < 0 then r = 0 end
+    if r > 1 then r = 1 end
+    return r
+end
+local function label(k, n)
+    if n < 3 then return "non concluant" end
+    local lb = wilson(k, n)
+    if n >= 5 and lb >= 0.7 then return "fiable" end
+    if lb >= 0.4 then return "douteux" end
+    return "non concluant"
 end
 
-waitAlive(30)
-saveOrigin()
-
-phase("0. ENVIRONNEMENT", function()
-    say("place : " .. game.PlaceId .. " / " .. game.Name)
-    say("dossier : " .. DIR)
-    for k, v in pairs(API) do say(("  api %-12s %s"):format(k, v and "OUI" or "non")) end
-end)
-
-phase("1. ARBRE D'INSTANCES", function()
-    local roots = {workspace, RS, game:GetService("ReplicatedFirst"), game:GetService("StarterGui"),
-                   game:GetService("StarterPack"), game:GetService("Lighting"), LP, LP.PlayerScripts}
-    local seen, n, lines = {}, 0, {}
-    for _, root in ipairs(roots) do
-        local st = {root}
-        while #st > 0 and n < CFG.maxInstances do
-            local i = table.remove(st)
-            if i and not seen[i] then
-                seen[i] = true
-                n = n + 1
-                lines[#lines+1] = ("%s\t%s\t%s"):format(i:GetFullName(), i.ClassName, ser(i:GetAttributes()))
-                if n % 2000 == 0 then say(("  ... %d"):format(n)) task.wait() end
-                for _, ch in ipairs(i:GetChildren()) do st[#st+1] = ch end
-            end
-        end
+local function expired() return ABORT or os.clock() > PHASE_END end
+local function wait(n)
+    local t = 0
+    while t < n and not ABORT do
+        task.wait(0.05)
+        t += 0.05
     end
-    write("instances.jsonl", table.concat(lines, "\n"))
-    say(("instances : %d"):format(n))
-end)
-
-phase("2. VALEURS ET ATTRIBUTS", function()
-    local out, n = {}, 0
-    for _, root in ipairs({workspace, RS, LP, game:GetService("StarterGui")}) do
-        for _, i in ipairs(root:GetDescendants()) do
-            if n > 20000 then break end
-            if i:IsA("ValueBase") then
-                n = n + 1
-                out[#out+1] = ("%s\t%s\t%s"):format(i:GetFullName(), i.ClassName, tostring(i.Value))
-            end
-            local a = i:GetAttributes()
-            if next(a) then out[#out+1] = ("%s\tATTR\t%s"):format(i:GetFullName(), ser(a)) end
-        end
-        task.wait()
-    end
-    write("values.jsonl", table.concat(out, "\n"))
-    say(("lignes : %d"):format(#out))
-end)
-
-phase("3. INTERFACE", function()
-    local out, n = {}, 0
-    local pg = LP:FindFirstChild("PlayerGui")
-    if pg then
-        for _, i in ipairs(pg:GetDescendants()) do
-            if n >= CFG.maxGui then break end
-            if i:IsA("GuiObject") then
-                n = n + 1
-                local ex = ""
-                if i:IsA("TextLabel") or i:IsA("TextButton") or i:IsA("TextBox") then
-                    ex = ("\tTEXT=%q"):format(i.Text)
-                end
-                out[#out+1] = ("%s\t%s\tvis=%s%s")
-                    :format(i:GetFullName(), i.ClassName, tostring(i.Visible), ex)
-            end
-        end
-    end
-    write("gui/playergui.jsonl", table.concat(out, "\n"))
-    say(("gui : %d"):format(n))
-end)
-
-phase("4. REMOTES", function()
-    local seen, lines = {}, {}
-    for _, root in ipairs({RS:FindFirstChild("Events"), RS:FindFirstChild("Remotes"), RS}) do
-        if root then
-            for _, r in ipairs(root:GetDescendants()) do
-                if not seen[r] and (r:IsA("RemoteEvent") or r:IsA("RemoteFunction")
-                or r:IsA("UnreliableRemoteEvent") or r:IsA("BindableEvent")) then
-                    seen[r] = true
-                    lines[#lines+1] = r:GetFullName()
-                end
-            end
-        end
-    end
-    write("remotes/catalog.txt", table.concat(lines, "\n"))
-    say(("remotes : %d"):format(#lines))
-end)
-
-phase("5. SCRIPTS", function()
-    local found, seen = {}, {}
-    local function add(i, tag)
-        if i and i:IsA("LuaSourceContainer") and not seen[i] then
-            seen[i] = true
-            found[#found+1] = {i = i, t = tag}
-        end
-    end
-    for _, root in ipairs({RS, game:GetService("ReplicatedFirst"), game:GetService("StarterPlayer"),
-                           game:GetService("StarterGui"), game:GetService("StarterPack"),
-                           LP.PlayerScripts, LP.PlayerGui, workspace}) do
-        for _, i in ipairs(root:GetDescendants()) do add(i, "arbre") end
-        task.wait()
-    end
-    for _, f in ipairs({{API.scripts, "getscripts"}, {API.modules, "modules"}, {API.nilinst, "nil"}}) do
-        if f[1] then
-            local ok, l = pcall(f[1])
-            if ok and type(l) == "table" then for _, i in ipairs(l) do add(i, f[2]) end end
-        end
-    end
-    say(("trouves : %d"):format(#found))
-    local used, meta, done, t0 = {}, {}, 0, os.clock()
-    for idx, e in ipairs(found) do
-        if idx > CFG.maxScripts or os.clock() - t0 > CFG.phaseTimeCap then
-            say(("  arret %d"):format(idx))
-            break
-        end
-        local s = e.i
-        local bc
-        if CFG.bytecode and API.bytecode then
-            local ok, b = pcall(API.bytecode, s)
-            if ok and type(b) == "string" then bc = b end
-        end
-        local hash
-        if API.scripthash then
-            local ok, h = pcall(API.scripthash, s)
-            if ok and h then hash = tostring(h) end
-        end
-        if not hash then hash = tostring(#(bc or "") .. "_" .. s.Name) end
-        if not used[hash] then
-            used[hash] = true
-            local stem = sanitize(s.Name) .. "." .. hash:sub(1, 8)
-            local src, conf = nil, "BASSE"
-            if CFG.decompile and API.decompile then
-                local ok, d = pcall(API.decompile, s)
-                if ok and type(d) == "string" and #d > 0 then
-                    src, conf = d, "MOYENNE"
-                    if loadstring and select(1, pcall(loadstring, d)) then conf = "HAUTE" end
-                end
-            end
-            if src then write("scripts/" .. stem .. ".lua", src) end
-            if bc then write("scripts/" .. stem .. ".luau-bytecode", bc) end
-            if CFG.constants and API.constants then
-                local ok, c = pcall(API.constants, s)
-                if ok and type(c) == "table" then write("scripts/" .. stem .. ".constants.txt", ser(c)) end
-            end
-            meta[#meta+1] = ("%s\t%s\t%s\t%s\t%s\t%d"):format(s:GetFullName(), s.ClassName, e.t, hash, conf, src and #src or 0)
-        end
-        done = done + 1
-        if done % 25 == 0 then say(("  ... %d"):format(done)) task.wait() end
-    end
-    write("scripts/metadata.txt", table.concat(meta, "\n"))
-    say(("ecrits %d · uniques %d"):format(done, #meta))
-end)
-
-local function safeRequire(m)
-    local done, res = false, nil
-    task.spawn(function()
-        local ok, r = pcall(require, m)
-        if ok then res = r end
-        done = true
-    end)
-    local t0 = os.clock()
-    while not done and os.clock() - t0 < 3 do task.wait(0.05) end
-    return res
+end
+local function sec(name)
+    say("===== %s =====", name)
+    head.Text = "WL2 DUMPER v11 · " .. name
+    status(name)
 end
 
-local QUESTS = {}
-phase("6. DONNEES", function()
-    local mods = RS:FindFirstChild("Modules")
-    local skipped = {}
-    local function walk(f, dp, pre)
-        if not f or dp > 4 then return end
-        local ok, kids = pcall(function() return f:GetChildren() end)
+-- ---------------- remotes ----------------
+local Remotes = RS:FindFirstChild("Remotes")
+local Events = RS:FindFirstChild("Events")
+local Attack = Remotes and Remotes:FindFirstChild("Attack")
+local QuestTake = Events and Events:FindFirstChild("QuestTake")
+local QuestQuit = Events and Events:FindFirstChild("QuestQuit")
+local TPNPC = Events and Events:FindFirstChild("TPNPC")
+local RepeatQuest = Events and Events:FindFirstChild("RepeatQuest")
+
+local weapon = "Katana"
+local USE_ACTIVATE = false
+local function equip()
+    local c = LP.Character
+    if c then
+        for _, d in ipairs(c:GetChildren()) do
+            if d:IsA("Tool") then weapon = d.Name; return d end
+        end
+    end
+    local bp = LP:FindFirstChild("Backpack")
+    local _, h = char()
+    if not bp or not h then return nil end
+    for _, d in ipairs(bp:GetChildren()) do
+        if d:IsA("Tool") then
+            weapon = d.Name
+            pcall(function() h:EquipTool(d) end)
+            for _ = 1, 8 do
+                task.wait(0.05)
+                if d.Parent == LP.Character then return d end
+            end
+        end
+    end
+    return nil
+end
+local function fire()
+    if not Attack then return false end
+    local t = equip()
+    local n = t and t.Name or weapon
+    local ok = pcall(function() Attack:FireServer("M1", n, false) end)
+    if not ok then ok = pcall(function() Attack:FireServer("M1", n) end) end
+    if not ok then ok = pcall(function() Attack:FireServer("M1") end) end
+    if USE_ACTIVATE and t then pcall(function() t:Activate() end) end
+    return ok
+end
+
+-- ---------------- position ----------------
+local HOME = nil
+local function teleport(pos)
+    local r = root()
+    if not r then return end
+    r.CFrame = CFrame.new(pos)
+    wait(0.4)
+end
+local function home()
+    if HOME then teleport(HOME) end
+end
+
+local function hold(mob, off, mode)
+    local conn
+    conn = RunService.RenderStepped:Connect(function()
+        local r, p = root(), mobPos(mob)
+        if not r or not p then return end
+        local want = p + off
+        if mode == "dos" then
+            r.CFrame = CFrame.lookAt(want, want + (want - p))
+        elseif mode == "profil" then
+            local side = Vector3.new(p.Z - want.Z, 0, want.X - p.X).Unit
+            r.CFrame = CFrame.lookAt(want, want + side)
+        else
+            r.CFrame = CFrame.lookAt(want, p)
+        end
+        r.AssemblyLinearVelocity = Vector3.zero
+    end)
+    return conn
+end
+
+-- ---------------- cible ----------------
+local function census()
+    local out = {}
+    local ok, list = pcall(function() return workspace:GetDescendants() end)
+    if not ok then return out end
+    for _, d in ipairs(list) do
+        if d:IsA("Model") then
+            local h = hum(d)
+            if h and h.Health > 0 and not Players:GetPlayerFromCharacter(d) then
+                out[#out + 1] = d
+            end
+        end
+    end
+    return out
+end
+
+local function pickTank(minHP, avoid, onlyBlocking)
+    local r = root()
+    if not r then return nil end
+    local best, score = nil, -1e9
+    for _, m in ipairs(census()) do
+        local h = hum(m)
+        local p = mobPos(m)
+        if h and p and h.MaxHealth >= minHP and not (avoid and avoid[m]) then
+            if not onlyBlocking or m:GetAttribute("isBlocking") then
+                local d = (p - r.Position).Magnitude
+                if d < 900 then
+                    local s = h.MaxHealth - d * 10
+                    if s > score then best, score = m, s end
+                end
+            end
+        end
+    end
+    return best
+end
+
+-- ---------------- essai ----------------
+local function trial(mob, off, settle, mode)
+    local rec = { dmg = 0, dist = -1, reason = "" }
+    local h = hum(mob)
+    if not h then rec.reason = "sans humanoid"; return rec end
+    local conn = hold(mob, off, mode)
+    wait(settle or 0.8)
+    local r, p = root(), mobPos(mob)
+    if not r or not p then
+        if conn then conn:Disconnect() end
+        rec.reason = "position perdue"
+        return rec
+    end
+    rec.dist = (p - r.Position).Magnitude
+    if rec.dist > 22 then
+        if conn then conn:Disconnect() end
+        rec.reason = "pin rate"
+        return rec
+    end
+    local before = h.Health
+    fire()
+    wait(0.6)
+    local after = h.Health
+    if conn then conn:Disconnect() end
+    if after <= 0 then
+        rec.dmg = before
+        rec.reason = "mort"
+    elseif after == before then
+        rec.reason = "aucun degat"
+    else
+        rec.dmg = before - after
+        rec.reason = "ok"
+    end
+    return rec
+end
+
+local function control()
+    local ok, n = 0, 0
+    local used = {}
+    for _ = 1, 3 do
+        local mob = pickTank(30000, used)
+        if not mob then break end
+        used[mob] = true
+        n += 1
+        local rec = trial(mob, CFrame.new(8.5, -3, 8.5).Position, 0.9)
+        log("temoin.txt", string.format("%s dist %.1f %s %d", mob.Name, rec.dist, rec.reason, rec.dmg))
+        if rec.dmg > 0 then ok += 1 end
+        task.wait(0.4)
+    end
+    log("temoin.txt", string.format("RESUME %d/%d", ok, n))
+    flush("temoin.txt")
+    say("temoin %d/%d", ok, n)
+    return ok > 0
+end
+
+-- ---------------- chien de garde ----------------
+task.spawn(function()
+    while not ABORT do
+        task.wait(2)
+        if os.clock() - START > LIMIT then
+            ABORT = true
+            say("!! limite globale")
+        end
+    end
+end)
+
+-- ============================================================
+local function phase1()
+    sec("1. ENVIRONNEMENT")
+    log("env.txt", "date " .. os.date("%Y-%m-%d %H:%M:%S"))
+    log("env.txt", "place " .. tostring(game.PlaceId) .. (game.PlaceId == PLACE and " (attendu)" or " (INATTENDU)"))
+    log("env.txt", "joueur " .. LP.Name)
+    say("place %s", tostring(game.PlaceId) .. (game.PlaceId == PLACE and "" or " INATTENDU"))
+    local _, h, r = char()
+    if h then log("env.txt", string.format("pv %.0f/%.0f", h.Health, h.MaxHealth)) end
+    HOME = r and r.Position
+    local d = LP:FindFirstChild("Data")
+    local lv = d and d:FindFirstChild("Levels")
+    log("env.txt", "niveau " .. tostring(lv and lv.Value))
+    pcall(function()
+        local ping = Stats.Network.ServerStatsItem["Data Ping"]:GetValueString()
+        log("env.txt", "ping " .. tostring(ping))
+    end)
+    if identifyFn then pcall(function() log("env.txt", "executeur " .. tostring(identifyFn())) end) end
+    flush("env.txt")
+end
+
+local function phase2()
+    sec("2. CAPACITES")
+    local names = { "getgenv", "hookmetamethod", "getconstants", "getnilinstances", "getscripts",
+        "setreadonly", "getrawmetatable", "decompile", "newcclosure", "writefile", "readfile",
+        "isfile", "makefolder", "isfolder", "getnamecallmethod", "firetouchinterest",
+        "sethiddenproperty", "getconnections", "firesignal", "getloadedmodules", "getgc",
+        "getinstances", "cloneref", "checkcaller", "identifyexecutor", "queue_on_teleport" }
+    local have = 0
+    for _, n in ipairs(names) do
+        local f = gv(n)
+        log("capacites.txt", n .. " = " .. (f and "oui" or "non"))
+        if f then have += 1 end
+    end
+    log("capacites.txt", "total " .. have .. "/" .. #names)
+    say("fonctions %d/%d", have, #names)
+    flush("capacites.txt")
+end
+
+local function phase3()
+    sec("3. ARBRE")
+    for _, s in ipairs(workspace:GetChildren()) do
+        log("arbre.txt", "workspace." .. s.Name .. " [" .. s.ClassName .. "]")
+    end
+    local n, b = 0, 0
+    for _, m in ipairs(census()) do
+        local h = hum(m)
+        local p = mobPos(m)
+        if h and p then
+            n += 1
+            if m:GetAttribute("isBlocking") then b += 1 end
+            log("mobs.txt", string.format("%s | %.0f/%.0f | bloquant %s | %s",
+                m:GetFullName(), h.Health, h.MaxHealth, tostring(m:GetAttribute("isBlocking")), tostring(p)))
+        end
+    end
+    say("mobs %d dont %d bloquants", n, b)
+    flush("arbre.txt")
+    flush("mobs.txt")
+end
+
+local function phase4()
+    sec("4. REMOTES")
+    local n = 0
+    local ok, list = pcall(function() return RS:GetDescendants() end)
+    if ok then
+        for _, d in ipairs(list) do
+            if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") or d:IsA("UnreliableRemoteEvent") then
+                n += 1
+                log("remotes.txt", d:GetFullName() .. " [" .. d.ClassName .. "]")
+            end
+        end
+    end
+    log("remotes.txt", "total " .. n)
+    say("remotes %d", n)
+    for _, pr in ipairs({ { "Attack", Attack }, { "TPNPC", TPNPC }, { "QuestTake", QuestTake } }) do
+        log("remotes.txt", pr[1] .. " = " .. (pr[2] and "resolu" or "ABSENT"))
+    end
+    flush("remotes.txt")
+end
+
+local function phase5()
+    sec("5. SCRIPTS")
+    local roots = { RS, game:GetService("StarterPlayer"), game:GetService("StarterGui"),
+                    LP:FindFirstChild("PlayerScripts"), LP:FindFirstChild("PlayerGui") }
+    local seen, n = {}, 0
+    local function walk(inst, depth)
+        if depth > 8 or n > 2500 or expired() then return end
+        local ok, kids = pcall(function() return inst:GetChildren() end)
         if not ok then return end
-        for _, i in ipairs(kids) do
-            if i:IsA("ModuleScript") then
-                local full = i:GetFullName():lower()
-                if not full:find("camera") and not full:find("shake") then
-                    local t = safeRequire(i)
-                    if type(t) == "table" then
-                        local okw = pcall(function()
-                            write("data/" .. sanitize(pre .. i.Name) .. ".txt", ser(t))
-                        end)
-                        local okp = pcall(function()
-                            for k, v in pairs(t) do
-                                if type(v) == "table" and (v.NeedKill or v.NeedLVL) then
-                                    QUESTS[#QUESTS+1] = { Name = v.QuestNameServer or tostring(k), Need = v.NeedKill,
-                                        Lvl = v.NeedLVL or 1, Max = v.MaxLVL or 9999, Rew = v.Reward or "",
-                                        Target = v.TargetName or tostring(k), Cat = v.Category or "", Atk = v.AttackName or "" }
-                                end
-                            end
-                        end)
-                        if not okw or not okp then skipped[#skipped+1] = i:GetFullName() .. " (indexation)" end
-                    else
-                        skipped[#skipped+1] = i:GetFullName()
+        for _, d in ipairs(kids) do
+            if n > 2500 then return end
+            if d:IsA("LuaSourceContainer") then
+                if not seen[d] then
+                    seen[d] = true
+                    n += 1
+                    local src = ""
+                    if decompileFn then pcall(function() src = decompileFn(d) end) end
+                    if src == "" then pcall(function() src = d.Source end) end
+                    log("scripts/liste.txt", n .. "\t" .. d:GetFullName() .. "\t" .. tostring(#src))
+                    if #src > 0 then
+                        local b = {}
+                        for line in string.gmatch(src, "[^\n]*") do
+                            b[#b + 1] = line
+                            if #b >= 800 then break end
+                        end
+                        log("scripts/" .. n .. ".txt", table.concat(b, "\n"))
                     end
                 end
-            elseif i:IsA("Folder") then
-                walk(i, dp + 1, pre .. i.Name .. "_")
+                walk(d, depth + 1)
+            elseif d:IsA("Folder") or d:IsA("Model") then
+                walk(d, depth + 1)
             end
         end
     end
-    if mods then walk(mods, 0, "") end
-    write("analysis/modules_ko.txt", table.concat(skipped, "\n"))
-    say(("modules non indexes : %d"):format(#skipped))
-    local qo = {}
-    for _, q in ipairs(QUESTS) do
-        qo[#qo+1] = ("%s\tNeedKill=%s\tNeedLVL=%s\tMaxLVL=%s\tReward=%s\tTarget=%s\tCat=%s\tAtk=%s")
-            :format(q.Name, q.Need, q.Lvl, q.Max, q.Rew, q.Target, q.Cat, q.Atk)
+    for _, r in ipairs(roots) do
+        if r then pcall(walk, r, 0) end
     end
-    write("data/quetes.txt", table.concat(qo, "\n"))
-    say(("quetes : %d"):format(#QUESTS))
+    say("scripts %d", n)
+    flush("scripts/liste.txt")
+end
 
-    local lv = {}
+local function phase6()
+    sec("6. DONNEES")
+    local okI, Items = pcall(function() return require(RS:WaitForChild("Modules"):WaitForChild("Items")) end)
+    log("data/items.txt", "require = " .. (okI and "ok" or "echec"))
+    say("items %s", okI and "ok" or "echec")
+    if okI then
+        local n = 0
+        pcall(function()
+            for k, v in pairs(Items) do
+                if type(v) == "table" then
+                    n += 1
+                    log("data/items.txt", "[" .. tostring(k) .. "]")
+                    for f, val in pairs(v) do
+                        log("data/items.txt", "  " .. tostring(f) .. " = " .. tostring(val))
+                    end
+                    if n >= 400 then break end
+                end
+            end
+        end)
+        say("items lus %d", n)
+    end
     local d = LP:FindFirstChild("Data")
     if d then
-        for _, i in ipairs(d:GetChildren()) do
-            lv[#lv+1] = ("Data.%s = %s (%s)"):format(i.Name, tostring(i.Value), i.ClassName)
+        for _, c in ipairs(d:GetChildren()) do
+            if c:IsA("ValueBase") then log("data/data.txt", c.Name .. " = " .. tostring(c.Value)) end
         end
     end
-    write("data/niveau_sources.txt", table.concat(lv, "\n"))
-end)
-
-local CAND = {}
-phase("7. MOBS, PNJ ET GARDE", function()
-    local c = CH()
-    if not c then say("absent") return end
-    local QT = workspace:FindFirstChild("QuestTarget")
-    local lines, n, own, blk = {}, 0, 0, 0
-    for _, m in ipairs(c:GetChildren()) do
-        local h = m:FindFirstChildOfClass("Humanoid")
-        if h and m ~= LP.Character then
-            n = n + 1
-            local p = m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
-            local pos, how = nil, "aucune"
-            if p then
-                pos, how = p.Position, "part"
-            else
-                local ok, piv = pcall(function() return m:GetPivot() end)
-                if ok and piv then pos, how = piv.Position, "pivot" end
-            end
-            local mine = false
-            if p and API.isowner then
-                local ok, o = pcall(API.isowner, p)
-                if ok and o then mine = true; own = own + 1 end
-            end
-            local isB = blocking(m)
-            if isB then blk = blk + 1 end
-            if h.MaxHealth >= 100 and h.MaxHealth <= 400 then CAND[#CAND+1] = m.Name end
-            local near, dme = "?", "?"
-            local r = hrp()
-            if pos and r then dme = ("%.0f"):format((pos - r.Position).Magnitude) end
-            if pos and QT then
-                local bd = math.huge
-                for _, t in ipairs(QT:GetChildren()) do
-                    if t:IsA("BasePart") then
-                        local dd = (t.Position - pos).Magnitude
-                        if dd < bd then bd = dd end
-                    end
-                end
-                if bd < math.huge then near = ("%.0f"):format(bd) end
-            end
-            lines[#lines+1] = ("%s\tHP=%d/%d\tgarde=%s\tclient=%s\ttrouve=%s\tpos=%s\tdistJoueur=%s\tdistCible=%s\tattrs=%s")
-                :format(m.Name, h.Health, h.MaxHealth, tostring(isB), tostring(mine), how,
-                        pos and ("%.0f,%.0f,%.0f"):format(pos.X, pos.Y, pos.Z) or "?", dme, near, ser(m:GetAttributes()))
-        end
-    end
-    write("data/mobs.txt", table.concat(lines, "\n"))
-    say(("mobs %d · en garde %d · client %d"):format(n, blk, own))
-    if QT then
-        local o = {}
-        for _, t in ipairs(QT:GetChildren()) do
-            if t:IsA("BasePart") then
-                o[#o+1] = ("%s\t%.0f,%.0f,%.0f"):format(t.Name, t.Position.X, t.Position.Y, t.Position.Z)
-                CAND[#CAND+1] = t.Name
-            end
-        end
-        write("data/questtargets.txt", table.concat(o, "\n"))
-    end
-end)
-
-if CFG.p8 then
-phase("8. GARDE ET PLACEMENTS", function()
-    if not ATK() then say("Attack absent") return end
-    local list = mobList(1000, 60000)
-    if #list == 0 then say("aucune cible") return end
-    local e = list[1]
-    local out = {}
-    for _, mode in ipairs({"diagonale", "arriere", "dessous", "dessus", "face"}) do
-        if not waitAlive(10) then break end
-        pin.on, pin.mob, pin.dist, pin.mode = true, e.m, 7, mode
-        task.wait(0.8)
-        local dmg, blocked = 0, 0
-        for i = 1, 4 do
-            if e.h.Health <= 0 then break end
-            local d, b = oneHit(e)
-            dmg = dmg + d
-            if b then blocked = blocked + 1 end
-            task.wait(0.15)
-        end
-        out[#out+1] = ("%s\tdegats=%d\tgardes=%d"):format(mode, dmg, blocked)
-        say(("  %s : %d degats · %d gardes"):format(mode, dmg, blocked))
-        pin.on = false
-        task.wait(0.3)
-    end
-    local best, bd = "diagonale", -1
-    for _, l in ipairs(out) do
-        local m, d = l:match("^(%w+)\tdegats=(%d+)")
-        if m and tonumber(d) > bd then bd, best = tonumber(d), m end
-    end
-    CFG.mode = best
-    out[#out+1] = "RETENU=" .. best
-    write("analysis/placement.txt", table.concat(out, "\n"))
-end)
+    for k, v in pairs(LP:GetAttributes()) do log("data/attributs.txt", "joueur " .. k .. " = " .. tostring(v)) end
+    flush("data/items.txt")
+    flush("data/data.txt")
+    flush("data/attributs.txt")
 end
 
-if CFG.p9 then
-phase("9. PORTEE", function()
-    if not ATK() then say("Attack absent") return end
-    local list = mobList(5000, 60000)
-    if #list == 0 then say("cible trop faible") return end
-    local c
-    for _, e in ipairs(list) do
-        pin.on, pin.mob, pin.dist, pin.mode = true, e.m, 7, CFG.mode
-        task.wait(0.8)
-        local d = oneHit(e)
-        pin.on = false
-        if d > 0 then c = e break end
+local function phase7()
+    sec("7. CENSURE")
+    local samples, owned = {}, {}
+    for i = 1, 10 do
+        if expired() then break end
+        local list = census()
+        samples[#samples + 1] = #list
+        local o = 0
+        for _, m in ipairs(list) do
+            local part = ownerPart(m)
+            if part and isNetworkOwner then
+                local own = false
+                pcall(function() own = isNetworkOwner(part) end)
+                if own then o += 1 end
+            end
+        end
+        owned[#owned + 1] = o
+        log("censure.txt", string.format("%d : %d mobs · %d possedes", i, #list, o))
+        task.wait(1)
     end
-    if not c then say("aucune cible ne reagit") return end
-    local h = c.h
-    local out = {("cible=%s\tMaxHP=%d\tmode=%s"):format(c.m.Name, h.MaxHealth, CFG.mode)}
-    say(("cible %s HP=%d"):format(c.m.Name, h.MaxHealth))
-    local lastOK = 0
-    for d = 7, 30, 3 do
-        if h.Health <= 0 or not waitAlive(6) then break end
-        pin.on, pin.mob, pin.dist, pin.mode = true, c.m, d, CFG.mode
-        task.wait(0.45)
-        local dmg, b = oneHit(c)
-        out[#out+1] = ("portee\t%d\tdegats=%d\tgarde=%s"):format(d, dmg, tostring(b))
-        say(("  %d studs : %d%s"):format(d, dmg, b and " (garde)" or ""))
-        if dmg > 0 then lastOK = d else break end
-    end
-    say(("portee max : %d"):format(lastOK))
-    write("analysis/portee.txt", table.concat(out, "\n"))
-    pin.on = false
-end)
+    local lo, hi = spread(samples)
+    local lo2, hi2 = spread(owned)
+    log("censure.txt", string.format("RESUME mobs %d..%d | possedes %d..%d", lo, hi, lo2, hi2))
+    say("mobs %d-%d · possedes %d-%d", lo, hi, lo2, hi2)
+    flush("censure.txt")
 end
 
-if CFG.p10 then
-phase("10. RESISTANCE PAR TYPE", function()
-    if not ATK() then say("Attack absent") return end
-    local all = mobList(100, 60000)
-    local function pick(fn)
-        for _, e in ipairs(all) do
-            if fn(e) then return e end
-        end
+local function phase8()
+    sec("8. ZONE 4 DIRECTIONS")
+    local z = workspace:FindFirstChild("SaveZone")
+    local zp = z and z:FindFirstChild("SaveZonepart")
+    local mob = pickTank(30000)
+    if not zp or not mob then
+        say("indisponible")
+        log("zone.txt", "impossible")
+        flush("zone.txt")
+        return
     end
-    local groups = {
-        { "demon", pick(function(e) return e.m.Name:lower():find("demon") and e.h.MaxHealth < 5000 end) },
-        { "pourfendeur", pick(function(e) return (e.m.Name:find("Slayer") or e.m.Name:find("Tanjiro")
-            or e.m.Name:find("Zenitsu") or e.m.Name:find("Inosuke") or e.m.Name:find("Rengoku")) end) },
-        { "boss", pick(function(e) return e.h.MaxHealth >= 20000 end) },
+    local center = zp.Position
+    local bornes = {}
+    for _, dir in ipairs({ Vector3.new(1, 0, 0), Vector3.new(-1, 0, 0), Vector3.new(0, 0, 1), Vector3.new(0, 0, -1) }) do
+        if expired() then break end
+        local lo, hi = 0, 800
+        for _ = 1, 7 do
+            local mid = (lo + hi) / 2
+            teleport(center + dir * mid)
+            wait(0.6)
+            local rec = trial(mob, CFrame.new(8.5, -3, 8.5).Position, 0.6)
+            if rec.dmg > 0 then lo = mid else hi = mid end
+        end
+        bornes[#bornes + 1] = lo
+        log("zone.txt", string.format("direction %s -> %d", tostring(dir), math.floor(lo)))
+        say("%s : %d", tostring(dir), math.floor(lo))
+    end
+    local lo = spread(bornes)
+    log("zone.txt", "MINIMUM " .. math.floor(lo))
+    say("borne minimale %d", math.floor(lo))
+    flush("zone.txt")
+    home()
+end
+
+local function phase9()
+    sec("9. TEMOIN")
+    local bon = control()
+    say(bon and "temoin valide" or "TEMOIN ECHEC")
+    return bon
+end
+
+local function phase10()
+    sec("10. ORIENTATION")
+    local mob = pickTank(40000)
+    if not mob then
+        say("pas de mob")
+        log("orientation.txt", "impossible")
+        flush("orientation.txt")
+        return
+    end
+    local off = CFrame.new(8.5, -3, 8.5).Position
+    for _, mode in ipairs({ "face", "dos", "profil" }) do
+        local k, n = 0, 0
+        for _ = 1, 3 do
+            if expired() then break end
+            local rec = trial(mob, off, 0.8, mode)
+            n += 1
+            if rec.dmg > 0 then k += 1 end
+            log("orientation.txt", string.format("%s %s %d", mode, rec.reason, rec.dmg))
+            task.wait(0.4)
+        end
+        say("%s : %d/%d", mode, k, n)
+    end
+    flush("orientation.txt")
+end
+
+local function phase11(ctrl)
+    sec("11. PLACEMENTS APPARIES")
+    local placements = {
+        { "face", CFrame.new(0, 0, -12).Position },
+        { "diagonale", CFrame.new(8.5, -3, 8.5).Position },
+        { "dessous", CFrame.new(0, -9, 0).Position },
+        { "dessus", CFrame.new(0, 9, 0).Position },
+        { "arriere", CFrame.new(0, 0, 12).Position },
     }
-    local out = {}
-    for _, g in ipairs(groups) do
-        local e = g[2]
-        if e and waitAlive(10) then
-            pin.on, pin.mob, pin.dist, pin.mode = true, e.m, 7, CFG.mode
-            task.wait(0.8)
-            local dmg, blocked = 0, 0
-            for i = 1, 4 do
-                if e.h.Health <= 0 then break end
-                local d, b = oneHit(e)
-                dmg = dmg + d
-                if b then blocked = blocked + 1 end
-                task.wait(0.15)
-            end
-            out[#out+1] = ("%s\t%s\tMaxHP=%d\tdegats=%d\tgardes=%d"):format(g[1], e.m.Name, e.h.MaxHealth, dmg, blocked)
-            say(out[#out])
-            pin.on = false
+    local totals = {}
+    for _, pl in ipairs(placements) do totals[pl[1]] = { k = 0, n = 0, sum = 0 } end
+    local used = {}
+    local mobs = 0
+
+    for _ = 1, 3 do
+        if expired() then break end
+        local mob = pickTank(40000, used)
+        if not mob then break end
+        used[mob] = true
+        mobs += 1
+        local ref = 0
+        for _ = 1, 2 do
+            local rec = trial(mob, CFrame.new(8.5, -3, 8.5).Position, 0.8)
+            if rec.dmg > ref then ref = rec.dmg end
+        end
+        log("placements.txt", string.format("mob %s pv max %.0f reference %d", mob.Name, hum(mob).MaxHealth, ref))
+        if ref <= 0 then
+            log("placements.txt", "  reference nulle, mob ecarte")
         else
-            out[#out+1] = g[1] .. "\tintrouvable"
-            say(out[#out])
+            for _, pl in ipairs(placements) do
+                if expired() then break end
+                local rec = trial(mob, pl[2], 0.8)
+                local t = totals[pl[1]]
+                if rec.reason ~= "pin rate" and rec.reason ~= "position perdue" then
+                    t.n += 1
+                    t.sum += rec.dmg / ref
+                    if rec.dmg > 0 then t.k += 1 end
+                end
+                log("placements.txt", string.format("  %s %s %d ratio %.2f", pl[1], rec.reason, rec.dmg, rec.dmg / ref))
+                task.wait(0.3)
+            end
         end
     end
-    write("analysis/resistance.txt", table.concat(out, "\n"))
-end)
+
+    local out = {}
+    for nom, t in pairs(totals) do
+        local ratio = t.n > 0 and (t.sum / t.n) or 0
+        out[#out + 1] = { nom = nom, ratio = ratio, k = t.k, n = t.n, tag = label(t.k, t.n) }
+    end
+    table.sort(out, function(a, b)
+        if a.tag ~= b.tag then return a.tag == "fiable" end
+        return a.ratio > b.ratio
+    end)
+    for _, o in ipairs(out) do
+        log("placements.txt", string.format("TOTAL %s ratio %.2f %d/%d %s", o.nom, o.ratio, o.k, o.n, o.tag))
+        say("%s : %d/%d ratio %.2f %s", o.nom, o.k, o.n, o.ratio, o.tag)
+    end
+    local best = out[1]
+    if best then
+        log("placements.txt", "RETENU " .. best.nom .. (ctrl and "" or " (TEMOIN KO)"))
+        say("retenu %s", best.nom)
+    end
+    flush("placements.txt")
+    return best
 end
 
-if CFG.p11 then
-phase("11. AUTORITE ET INSTAKILL", function()
-    if not API.isowner then say("isnetworkowner absent") return end
-    local c = CH()
-    if not c then say("mobs absents") return end
-    waitAlive(10)
-    local lines, killed, seen, t = {}, 0, {}, os.clock()
-    while os.clock() - t < 15 do
-        local r = hrp()
-        if r then
-            for _, m in ipairs(c:GetChildren()) do
-                local h = m:FindFirstChildOfClass("Humanoid")
-                local p = m:FindFirstChild("HumanoidRootPart")
-                if h and p and h.Health > 0 and m ~= LP.Character and not seen[m]
-                and (p.Position - r.Position).Magnitude < 200 then
-                    local ok, o = pcall(API.isowner, p)
-                    if ok and o then
-                        seen[m] = true
-                        local b = h.Health
-                        h.Health = 0
-                        task.wait(0.2)
-                        local dead = h.Health == 0
-                        if dead then killed = killed + 1 end
-                        lines[#lines+1] = ("%s\t%d->%d\t%s"):format(m.Name, b, h.Health, dead and "MORT" or "RESTAURE")
-                        say("  " .. lines[#lines])
-                    end
-                end
+local function phase12(ctrl)
+    sec("12. PORTEE")
+    local best, bestK = 0, 0
+    for dist = 4, 20, 2 do
+        if expired() then break end
+        local vals, used = {}, {}
+        for _ = 1, 3 do
+            local mob = pickTank(30000, used)
+            if not mob then break end
+            used[mob] = true
+            local rec = trial(mob, CFrame.new(dist * 0.7071, -3, dist * 0.7071).Position, 0.6)
+            if rec.reason ~= "pin rate" then vals[#vals + 1] = rec.dmg end
+            task.wait(0.3)
+        end
+        local k = 0
+        for _, v in ipairs(vals) do if v > 0 then k += 1 end end
+        log("portee.txt", string.format("%d studs %d/%d %s", dist, k, #vals, label(k, #vals)))
+        say("%d : %d/%d", dist, k, #vals)
+        if label(k, #vals) ~= "non concluant" and k > bestK then best, bestK = dist, k end
+    end
+    local reco = best > 0 and (best - 1) or 0
+    log("portee.txt", string.format("RETENU %d reco %d%s", best, reco, ctrl and "" or " (TEMOIN KO)"))
+    say("portee %d · reco %d", best, reco)
+    flush("portee.txt")
+    return reco
+end
+
+local function rateAt(mob, interval, dur)
+    local attempts, hits = 0, 0
+    local h = hum(mob)
+    if not h then return 0, 0 end
+    local prev = h.Health
+    local t0 = os.clock()
+    while os.clock() - t0 < dur and not expired() do
+        if not mob.Parent or not hum(mob) or hum(mob).Health <= 0 then
+            local nm = pickTank(30000)
+            if not nm then break end
+            mob = nm
+            h = hum(mob)
+            prev = h and h.Health or 0
+            task.wait(0.4)
+        end
+        if h and h.Health > 0 then
+            attempts += 1
+            fire()
+            wait(interval)
+            local after = h.Health
+            if after < prev then hits += 1 end
+            prev = after
+        end
+    end
+    return hits, attempts
+end
+
+local function phase13()
+    sec("13. PLANCHER DE CADENCE")
+    local mob = pickTank(60000) or pickTank(30000)
+    if not mob then
+        say("pas de mob")
+        log("cadence.txt", "impossible")
+        flush("cadence.txt")
+        return 0.33
+    end
+    local conn = hold(mob, CFrame.new(8.5, -3, 8.5).Position, "face")
+    wait(0.9)
+
+    local echecs, passages = 0, 0
+    for _, interval in ipairs({ 0.15, 0.2, 0.25, 0.3, 0.35, 0.4, 0.5 }) do
+        if expired() then break end
+        local k, n = rateAt(mob, interval, 6)
+        local r = n > 0 and (k / n) or 0
+        log("cadence.txt", string.format("%.2f s -> %d/%d (%.0f%%)", interval, k, n, r * 100))
+        say("%.2f s : %.0f%%", interval, r * 100)
+        if r >= 0.9 then
+            passages += 1
+            break
+        else
+            echecs = interval
+        end
+    end
+    local plancher = echecs > 0 and (echecs + 0.05) or 0.5
+    if passages > 0 then
+        for _ = 1, 3 do
+            local mid = (echecs + plancher) / 2
+            local k, n = rateAt(mob, mid, 5)
+            local r = n > 0 and (k / n) or 0
+            log("cadence.txt", string.format("dichotomie %.3f -> %.0f%%", mid, r * 100))
+            if r >= 0.9 then plancher = mid else echecs = mid end
+        end
+    end
+    if conn then conn:Disconnect() end
+    log("cadence.txt", "PLANCHER " .. string.format("%.2f", plancher))
+    say("plancher %.2f s", plancher)
+    flush("cadence.txt")
+    return plancher
+end
+
+local function phase14()
+    sec("14. PROPRIETE 60 S")
+    local owned, total = 0, 0
+    local stopAt = os.clock() + 60
+    while os.clock() < stopAt and not expired() do
+        for _, m in ipairs(census()) do
+            local part = ownerPart(m)
+            if part and isNetworkOwner then
+                total += 1
+                local own = false
+                pcall(function() own = isNetworkOwner(part) end)
+                if own then owned += 1 end
             end
+        end
+        task.wait(1)
+    end
+    local pct = total > 0 and (owned / total * 100) or 0
+    log("propriete.txt", string.format("%d/%d %.1f%%", owned, total, pct))
+    say("possedes %.0f%%", pct)
+    flush("propriete.txt")
+    return pct
+end
+
+local function phase15()
+    sec("15. INSTA KILL")
+    local k, n = 0, 0
+    local used = {}
+    for _ = 1, 10 do
+        if expired() then break end
+        local mob = pickTank(1000, used)
+        if not mob then break end
+        used[mob] = true
+        local h = hum(mob)
+        local part = ownerPart(mob)
+        local own = false
+        if part and isNetworkOwner then pcall(function() own = isNetworkOwner(part) end) end
+        if own and h then
+            n += 1
+            local before = h.Health
+            local t0 = os.clock()
+            pcall(function() h.Health = 0 end)
+            wait(0.3)
+            local mort = h.Health <= 0
+            if mort then k += 1 end
+            log("kill.txt", string.format("%s %.0f->%.0f %.2fs %s", mob.Name, before, h.Health, os.clock() - t0, mort and "MORT" or "survit"))
+        else
+            log("kill.txt", mob.Name .. " non possede")
         end
         task.wait(0.4)
     end
-    write("analysis/instakill.txt", ("morts=%d\n"):format(killed) .. table.concat(lines, "\n"))
-    say(("morts acceptees : %d"):format(killed))
-end)
+    log("kill.txt", string.format("RESUME %d/%d %s", k, n, label(k, n)))
+    say("morts %d/%d %s", k, n, label(k, n))
+    flush("kill.txt")
+    return label(k, n)
 end
 
--- 19 : signatures extraites des sources
-local TPKEYS, QSIG = {}, {}
-if CFG.p19 then
-phase("19. SIGNATURES DES REMOTES", function()
-    if not (FS.list and API.readfile) then say("lecture indisponible") return end
-    local ok, files = pcall(FS.list, DIR .. "/scripts")
-    if not ok or type(files) ~= "table" then say("aucun fichier") return end
-    local seen = {}
-    local sigs = {}
-    for _, path in ipairs(files) do
-        if path:sub(-4) == ".lua" then
-            local okr, txt = pcall(API.readfile, path)
-            if okr and type(txt) == "string" then
-                for k in txt:gmatch('TPNPC:FireServer%(%s*"([^"]+)"') do
-                    if not seen[k] then seen[k] = true ; TPKEYS[#TPKEYS+1] = k end
-                end
-                for args in txt:gmatch("QuestTake:FireServer%(([^)]*)%)") do
-                    sigs[#sigs+1] = ("%s\t%s"):format(path:match("[^/\\]+$"), args)
-                end
-                for k in txt:gmatch('GetItemInfo%([^,]-,%s*"([^"]+)"') do
-                    sigs[#sigs+1] = ("%s\tGetItemInfo -> %s"):format(path:match("[^/\\]+$"), k)
-                end
+local function phase16()
+    sec("16. BLOCAGE")
+    local bloq = pickTank(1000, nil, true)
+    if not bloq then
+        say("aucun mob bloquant observe")
+        log("blocage.txt", "aucun mob bloquant")
+        flush("blocage.txt")
+        return false
+    end
+    local k, n = 0, 0
+    for _ = 1, 3 do
+        if expired() then break end
+        local rec = trial(bloq, CFrame.new(8.5, -3, 8.5).Position, 0.8)
+        n += 1
+        if rec.dmg > 0 then k += 1 end
+        log("blocage.txt", string.format("bloque %s %d", rec.reason, rec.dmg))
+        task.wait(0.4)
+    end
+    say("sur mob bloquant : %d/%d", k, n)
+
+    local t = equip()
+    if t and Attack then
+        pcall(function() Attack:FireServer("Unblock", t.Name) end)
+        wait(0.6)
+        local k2, n2 = 0, 0
+        for _ = 1, 3 do
+            if expired() then break end
+            local rec = trial(bloq, CFrame.new(8.5, -3, 8.5).Position, 0.8)
+            n2 += 1
+            if rec.dmg > 0 then k2 += 1 end
+            log("blocage.txt", string.format("apres unblock %s %d", rec.reason, rec.dmg))
+            task.wait(0.4)
+        end
+        say("apres unblock : %d/%d", k2, n2)
+        log("blocage.txt", string.format("RESUME bloque %d/%d apres %d/%d", k, n, k2, n2))
+    end
+    flush("blocage.txt")
+    return k < n
+end
+
+local function phase17()
+    sec("17. FARM 60 S + PV")
+    local buckets = {}
+    for i = 1, 6 do buckets[i] = 0 end
+    local hits, dmg, kills, deaths = 0, 0, 0, 0
+    local hpMin = 1e9
+    local mob = pickTank(5000)
+    if not mob then
+        say("pas de mob")
+        log("farm.txt", "impossible")
+        flush("farm.txt")
+        return
+    end
+    local conn = hold(mob, CFrame.new(8.5, -3, 8.5).Position, "face")
+    local t0 = os.clock()
+    while os.clock() - t0 < 60 and not expired() do
+        local h = hum(mob)
+        if not mob.Parent or not h or h.Health <= 0 then
+            if h and h.Health <= 0 then kills += 1 end
+            mob = pickTank(5000)
+            if not mob then break end
+            h = hum(mob)
+            task.wait(0.3)
+        end
+        if h and h.Health > 0 then
+            local before = h.Health
+            fire()
+            wait(0.4)
+            local after = h.Health
+            if after < before then
+                hits += 1
+                dmg += before - after
+                local b = math.min(math.floor((os.clock() - t0) / 10) + 1, 6)
+                buckets[b] += before - after
+            end
+        end
+        local _, ch = char()
+        if ch then
+            if ch.Health < hpMin then hpMin = ch.Health end
+            if ch.Health <= 0 then
+                deaths += 1
+                wait(3)
             end
         end
     end
-    table.sort(TPKEYS)
-    write("data/tp_keys.txt", table.concat(TPKEYS, "\n"))
-    write("data/quest_signature.txt", table.concat(sigs, "\n"))
-    say(("cles TPNPC : %d"):format(#TPKEYS))
-    for i = 1, math.min(#TPKEYS, 60) do say("  " .. TPKEYS[i]) end
-    say(("signatures QuestTake / champs : %d"):format(#sigs))
-    for i = 1, math.min(#sigs, 40) do say("  " .. sigs[i]) end
-end)
+    if conn then conn:Disconnect() end
+    local lo, hi = spread(buckets)
+    log("farm.txt", string.format("coups %d | degats %d | tues %d | morts %d | pv min %.0f | tranches %d..%d",
+        hits, dmg, kills, deaths, hpMin, lo, hi))
+    say("coups %d · tues %d · morts %d · pv min %.0f", hits, kills, deaths, hpMin)
+    for i, v in ipairs(buckets) do log("farm.txt", "tranche " .. i .. " = " .. v) end
+    flush("farm.txt")
+    return hits, deaths
 end
 
--- 19b : quetes reconstruites depuis Items.*.lua
-if CFG.p19 then
-phase("19b. QUETES RECONSTRUITES", function()
-    if not (FS.list and API.readfile) then say("lecture indisponible") return end
-    local ok, files = pcall(FS.list, DIR .. "/scripts")
-    if not ok or type(files) ~= "table" then say("aucun fichier") return end
-    local out, n = {}, 0
-    for _, path in ipairs(files) do
-        local name = path:match("[^/\\]+$") or ""
-        if name:sub(1, 5) == "Items" and path:sub(-4) == ".lua" then
-            local okr, txt = pcall(API.readfile, path)
-            if okr and type(txt) == "string" then
-                local lines = {}
-                for l in txt:gmatch("[^\n]+") do lines[#lines+1] = l end
-                for i, l in ipairs(lines) do
-                    if l:find("NeedKill%s*=") then
-                        local rec, key = {}, nil
-                        for j = math.max(1, i - 18), math.min(#lines, i + 12) do
-                            local w = lines[j]
-                            local k = w:match('^%s*"%s*([^"]+)%s*"%s*=%s*{')
-                                or w:match("^%s*([%w%s%-%_]+)%s*=%s*{")
-                            if k and not key then key = k end
-                            for f in ("Name NeedLVL MaxLVL Reward Category AttackName TargetName QuestNameServer"):gmatch("%S+") do
-                                local v = w:match(f .. '%s*=%s*"([^"]*)"')
-                                if v and not rec[f] then rec[f] = v end
-                            end
-                            local nk = w:match("NeedKill%s*=%s*(%d+)")
-                            if nk and not rec.NeedKill then rec.NeedKill = nk end
-                            local nk2 = w:match("NeedKill2%s*=%s*(%d+)")
-                            if nk2 and not rec.NeedKill2 then rec.NeedKill2 = nk2 end
-                        end
-                        if rec.NeedKill then
-                            n = n + 1
-                            out[#out+1] = ("%s\tName=%s\tNeedKill=%s\tNeedKill2=%s\tNeedLVL=%s\tMaxLVL=%s\tReward=%s\tCat=%s\tAtk=%s\tTarget=%s")
-                                :format(key or "?", rec.Name or "", rec.NeedKill or "", rec.NeedKill2 or "",
-                                        rec.NeedLVL or "", rec.MaxLVL or "", rec.Reward or "",
-                                        rec.Category or "", rec.AttackName or "", rec.TargetName or "")
-                        end
-                    end
-                end
-            end
-        end
-        if n % 50 == 0 then task.wait() end
+local function phase18()
+    sec("18. DERIVE")
+    local mob = pickTank(30000)
+    if not mob then
+        say("pas de mob")
+        log("derive.txt", "impossible")
+        flush("derive.txt")
+        return
     end
-    write("data/quetes_complet.txt", table.concat(out, "\n"))
-    say(("entrees de quete : %d"):format(n))
-    for i = 1, math.min(#out, 25) do say("  " .. out[i]) end
-end)
+    local off = CFrame.new(8.5, -3, 8.5).Position
+    local mobStart = mobPos(mob)
+    local devs = {}
+    local conn = hold(mob, off, "face")
+    local t0 = os.clock()
+    while os.clock() - t0 < 5 and not expired() do
+        local r, p = root(), mobPos(mob)
+        if r and p then
+            devs[#devs + 1] = (r.Position - (p + off)).Magnitude
+        end
+        task.wait(0.1)
+    end
+    if conn then conn:Disconnect() end
+    local mobMove = mobPos(mob) and (mobPos(mob) - mobStart).Magnitude or 0
+    local lo, hi = spread(devs)
+    log("derive.txt", string.format("ecart joueur med %.2f max %.2f | mob deplace %.1f", median(devs), hi, mobMove))
+    say("ecart max %.2f · mob deplace %.1f", hi, mobMove)
+    flush("derive.txt")
 end
 
--- 20 : test reel des cles de teleportation
-if CFG.p20 then
-phase("20. TEST DES CLES TPNPC", function()
-    local EV = RS:FindFirstChild("Events")
-    local TP = EV and EV:FindFirstChild("TPNPC")
-    if not TP then say("TPNPC absent") return end
-    if #TPKEYS == 0 then say("aucune cle extraite") return end
-    local out = {}
-    for i, k in ipairs(TPKEYS) do
-        if i > 20 then break end
-        local p0 = hrp() and hrp().Position
-        pcall(function() TP:FireServer(k) end)
-        task.wait(1.4)
-        local p1 = hrp() and hrp().Position
-        local moved = (p0 and p1) and (p1 - p0).Magnitude or 0
-        out[#out+1] = ("%s\t%.0f"):format(k, moved)
-        say(("  %s : %.0f studs"):format(k, moved))
-        if moved > 100 then task.wait(0.4) end
+local function phase19()
+    sec("19. PAS REPETES")
+    local r0 = root()
+    if not r0 or not HOME then return
+    teleport(HOME)
+    wait(0.5)
+    local tiennent = 0
+    for i = 1, 10 do
+        if expired() then break end
+        local r = root()
+        if not r then break end
+        local from = r.Position
+        r.CFrame = CFrame.new(from + Vector3.new(40, 0, 0))
+        wait(1)
+        local nr = root()
+        local got = nr and (nr.Position - from).Magnitude or 0
+        if got > 25 then tiennent += 1 end
+        log("pas.txt", string.format("pas %d conserve %.0f", i, got))
+        if got < 10 then break end
     end
-    write("analysis/tp_test.txt", table.concat(out, "\n"))
-    say("fichier analysis/tp_test.txt")
-end)
+    say("pas tenus %d/10", tiennent)
+    log("pas.txt", "RESUME " .. tiennent .. "/10")
+    flush("pas.txt")
+    home()
 end
 
-if CFG.p13 then
-phase("13. TRAVEL PAR NOMS", function()
-    local EV = RS:FindFirstChild("Events")
-    local TP = EV and EV:FindFirstChild("TPNPC")
-    if not TP then say("TPNPC absent") return end
-    local out = {}
-    for _, n in ipairs(CAND) do
-        local p0 = hrp() and hrp().Position
-        pcall(function() TP:FireServer(n) end)
-        task.wait(1.1)
-        local p1 = hrp() and hrp().Position
-        local moved = (p0 and p1) and (p1 - p0).Magnitude or 0
-        out[#out+1] = ("%s\t%.0f"):format(n, moved)
-        say(("  %s : %.0f studs"):format(n, moved))
+local function phase20()
+    sec("20. QUETE + CREDIT")
+    local okI, Items = pcall(function() return require(RS:WaitForChild("Modules"):WaitForChild("Items")) end)
+    if not okI then
+        say("items indisponible")
+        log("quete.txt", "items indisponible")
+        flush("quete.txt")
+        return
     end
-    write("analysis/travel_noms.txt", table.concat(out, "\n"))
-end)
-end
-
-if CFG.p12 then
-phase("12. QUETE", function()
-    local EV = RS:FindFirstChild("Events")
-    local QT = EV and EV:FindFirstChild("QuestTake")
-    local MQT = EV and EV:FindFirstChild("MultiQuestTake")
-    if not QT then say("QuestTake absent") return end
-    local out = {}
-    local pg = LP.PlayerGui
-    local function bar()
-        local o = {}
-        for _, f in ipairs(pg:GetChildren()) do
-            if f.Name:lower():find("quest") then
-                for _, i in ipairs(f:GetDescendants()) do
-                    if i:IsA("TextLabel") and #i.Text > 1 and i.Visible then o[#o+1] = i.Text end
-                end
-            end
-        end
-        return table.concat(o, " / ")
-    end
-    local base = bar()
-    out[#out+1] = "barre=" .. base
-    say("barre : " .. base)
-
-    local mods = RS:FindFirstChild("Modules")
-    local Items = mods and mods:FindFirstChild("Items")
-    local Info = Items and Items:FindFirstChild("Info")
-    local InfoMod
-    if Info then
-        local ok, m = pcall(require, Info)
-        if ok then InfoMod = m end
-    end
-    local function gi(name, key)
-        if not InfoMod then return nil end
-        local ok, v = pcall(function() return InfoMod.GetItemInfo(name, key) end)
-        if ok then return v end
-    end
-
-    local tries = 0
-    local names = {}
-    for _, q in ipairs(QUESTS) do names[#names+1] = q.Name end
-    for _, n in ipairs(CAND) do names[#names+1] = n .. " Quest" end
-    for _, name in ipairs(names) do
-        if tries >= 8 then break end
-        tries = tries + 1
-        local nk = gi(name, "NeedKill")
-        if nk then
-            local args = { name, nk, gi(name, "NeedLVL") or gi(name, "Reward"),
-                gi(name, "Category") or gi(name, "TargetName"), gi(name, "AttackName") or gi(name, "QuestNameServer") }
-            out[#out+1] = ("essai5\t%s\t%s"):format(name, ser(args))
-            pcall(function() QT:FireServer(table.unpack(args)) end)
-        else
-            out[#out+1] = ("essai1\t%s"):format(name)
-            pcall(function() QT:FireServer(name) end)
-        end
-        task.wait(1)
-        local t = bar()
-        if t ~= base and #t > 2 then
-            out[#out+1] = ("ACCEPTE\t%s"):format(name)
-            say(("  ACCEPTE : %s"):format(name))
-            break
-        end
-        if MQT then
-            pcall(function() MQT:FireServer(name) end)
-            task.wait(0.8)
-            local t2 = bar()
-            if t2 ~= base and #t2 > 2 then
-                out[#out+1] = ("ACCEPTE_MULTI\t%s"):format(name)
-                say(("  ACCEPTE (multi) : %s"):format(name))
+    local cand, lv = nil, 0
+    pcall(function()
+        local d = LP:FindFirstChild("Data")
+        lv = d and d.Levels.Value or 0
+    end)
+    pcall(function()
+        for k, v in pairs(Items) do
+            if type(v) == "table" and v.NeedKill ~= nil and (tonumber(v.NeedLVL) or 0) <= lv then
+                cand = k
                 break
             end
         end
+    end)
+    if not cand then
+        say("aucune candidate")
+        log("quete.txt", "aucune candidate")
+        flush("quete.txt")
+        return
     end
-    write("analysis/quete.txt", table.concat(out, "\n"))
-end)
+    local function gi(k)
+        local ok, v = pcall(Items.GetItemInfo, cand, k)
+        return ok and v or nil
+    end
+    local nk, i4, i2, i1 = gi("NeedKill"), gi("Info4"), gi("Info2"), gi("Info")
+
+    local function essai(nom, fn)
+        if activeQuest() then
+            pcall(function() QuestQuit:FireServer() end)
+            wait(1.2)
+        end
+        local ok = pcall(fn)
+        wait(1.5)
+        local got = activeQuest()
+        log("quete.txt", string.format("%s -> %s%s", nom, ok and "envoye" or "erreur", got and (" ACTIVE " .. got) or " rien"))
+        say("%s : %s", nom, got and "OK" or "non")
+        return got ~= nil
+    end
+
+    if QuestTake then
+        essai("5 args", function() QuestTake:FireServer(cand, nk, i4, i2, i1) end)
+        essai("2 args", function() QuestTake:FireServer(cand, nk) end)
+        essai("1 arg", function() QuestTake:FireServer(cand) end)
+    end
+
+    local q = LP:FindFirstChild("Quest")
+    if q and activeQuest() then
+        local function snap()
+            local t = {}
+            for _, c in ipairs(q:GetDescendants()) do
+                if c:IsA("ValueBase") then t[c.Name] = c.Value end
+            end
+            return t
+        end
+        local avant = snap()
+        local mob = pickTank(1000)
+        if mob then
+            for _ = 1, 15 do
+                local h = hum(mob)
+                if not h or h.Health <= 0 then break end
+                local rec = trial(mob, CFrame.new(8.5, -3, 8.5).Position, 0.6)
+                if rec.dmg <= 0 then break end
+            end
+            wait(2)
+            local apres = snap()
+            for k, v in pairs(avant) do
+                if tostring(apres[k]) ~= tostring(v) then
+                    log("quete.txt", string.format("CREDIT %s : %s -> %s", k, tostring(v), tostring(apres[k])))
+                    say("credit %s %s->%s", k, tostring(v), tostring(apres[k]))
+                end
+            end
+            if tostring(avant) == tostring(apres) then
+                log("quete.txt", "credit : aucune valeur modifiee")
+                say("credit : rien")
+            end
+        end
+    end
+    flush("quete.txt")
 end
 
-phase("17. RAPPORTS", function()
-    local function count(p)
-        if not FS.list then return 0 end
-        local ok, l = pcall(FS.list, DIR .. "/" .. p)
-        return (ok and type(l) == "table") and #l or 0
+local function phase21()
+    sec("21. TPNPC")
+    local keys = { "Ranked", "SwordsmithVillage", "SunV2Raid", "MoonV2Raid", "FinalSelectionTP",
+        "MugenTrainRaidTP", "TanjiroBossTP", "InosukeBossTP", "PolygonTP", "SanemiTP", "MainWorldTP" }
+    if not TPNPC then
+        say("absent")
+        log("tp.txt", "absent")
+        flush("tp.txt")
+        return
     end
-    local cov = ("scripts=%d\ndata=%d\nanalysis=%d"):format(
-        count("scripts"), count("data"), count("analysis"))
-    write("coverage/report.txt", cov)
-    write("complete.json", ("{\"version\":\"%s\",\"finished\":true}"):format(VERSION))
-    say("couverture : " .. cov:gsub("\n", " · "))
-end)
-
-end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
-
-pin.on = false
-backOrigin()
-
-if not okTop then
-    say("[FATAL] " .. tostring(errTop))
-    append("analysis/fatal.txt", tostring(errTop))
-    notify("WL2 DUMPER", "erreur fatale")
+    for _, k in ipairs(keys) do
+        if expired() then break end
+        local r = root()
+        local from = r and r.Position
+        pcall(function() TPNPC:FireServer(k) end)
+        wait(2)
+        local nr = root()
+        local d = (from and nr) and (nr.Position - from).Magnitude or 0
+        log("tp.txt", string.format("%s %.0f %s", k, d, d > 60 and "OK" or "rien"))
+        say("%s : %.0f", k, d)
+    end
+    flush("tp.txt")
 end
 
-say(("\nFIN v%s · %s"):format(VERSION, DIR))
-if hasFS then write("log.txt", table.concat(BUF, "\n")) end
-if API.clipboard then pcall(API.clipboard, table.concat(BUF, "\n")) end
-notify("WL2 DUMPER", "termine — " .. DIR)
+local function phase22()
+    sec("22. ARMES")
+    local outils, seen = {}, {}
+    for _, src in ipairs({ LP:FindFirstChild("Backpack"), LP.Character }) do
+        if src then
+            for _, d in ipairs(src:GetChildren()) do
+                if d:IsA("Tool") and not seen[d.Name] then
+                    seen[d.Name] = true
+                    outils[#outils + 1] = d.Name
+                end
+            end
+        end
+    end
+    log("armes.txt", "outils " .. #outils .. " : " .. table.concat(outils, ", "))
+    for _, nom in ipairs(outils) do
+        if expired() then break end
+        local mob = pickTank(30000)
+        if mob then
+            weapon = nom
+            local rec = trial(mob, CFrame.new(8.5, -3, 8.5).Position, 0.9)
+            log("armes.txt", string.format("%s %s %d", nom, rec.reason, rec.dmg))
+            say("%s : %d", nom, rec.dmg)
+            task.wait(0.4)
+        end
+    end
+    flush("armes.txt")
+end
+
+local function phase23()
+    sec("23. INTERFACE")
+    local n = 0
+    local ok, list = pcall(function() return PG:GetDescendants() end)
+    if ok then
+        for _, d in ipairs(list) do
+            if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then
+                local t = d.Text
+                if t and t ~= "" and #t < 120 then
+                    n += 1
+                    log("gui/textes.txt", d:GetFullName() .. " = " .. t)
+                end
+            end
+            if n > 1500 then break end
+        end
+    end
+    say("textes %d", n)
+    flush("gui/textes.txt")
+end
+
+local function activeQuest()
+    local q = LP:FindFirstChild("Quest")
+    local n = q and q:FindFirstChild("QuestName")
+    if n and n.Value and n.Value ~= "" and n.Value ~= "None" then return n.Value end
+    return nil
+end
+
+-- ============================================================
+local V = { ctrl = false, place = false, placement = nil, reach = 0, cadence = 0, kill = "?",
+    zone = 0, bloque = false, hits = 0, deaths = 0, prop = 0 }
+
+local function verdict()
+    sec("24. VERDICT")
+    local o = {}
+    local function add(s) o[#o + 1] = s; log("VERDICT.txt", s) end
+    add("date " .. os.date("%Y-%m-%d %H:%M:%S"))
+    add("place " .. tostring(game.PlaceId) .. (V.place and " correcte" or " INATTENDUE"))
+    if not V.ctrl then add("!! TEMOIN ECHEC : mesures de degats non exploitables") end
+    add("placement " .. tostring(V.placement))
+    add("portee " .. V.reach .. " studs")
+    add("cadence " .. string.format("%.2f", V.cadence) .. " s")
+    add("insta kill " .. V.kill .. " (autorite observee " .. string.format("%.0f", V.prop) .. "%)")
+    add("zone " .. V.zone .. " studs")
+    add("mob bloquant problematique " .. tostring(V.bloque))
+    add("farm : %d coups, %d morts joueur", V.hits, V.deaths)
+    for _, l in ipairs(o) do say("%s", l) end
+    flush("VERDICT.txt")
+
+    local function w(path, s) pcall(function() writefile(ROOT .. "/" .. path, s) end) end
+    w("params.lua", string.format(
+        "return {\n  placement = %q,\n  reach = %d,\n  cadence = %.2f,\n  instaKill = %q,\n  zoneMargin = 20,\n  skipBlocking = %s,\n  activate = %s,\n}\n",
+        tostring(V.placement), V.reach, V.cadence, V.kill, tostring(V.bloque), tostring(USE_ACTIVATE)))
+    w("conditions.lua", string.format(
+        "return {\n  needTool = true,\n  avoidSafeZone = true,\n  zoneBoundary = %d,\n  skipBlocking = %s,\n  temoinValide = %s,\n}\n",
+        V.zone, tostring(V.bloque), tostring(V.ctrl)))
+    say("params.lua et conditions.lua ecrits")
+end
+
+-- ============================================================
+task.spawn(function()
+    local function run(nom, budget, fn)
+        if ABORT then return end
+        PHASE_END = os.clock() + budget
+        local t0 = os.clock()
+        local ok, err = pcall(fn)
+        if not ok then
+            say("!! %s : %s", nom, tostring(err))
+            log("erreurs.txt", nom .. " : " .. tostring(err))
+            flush("erreurs.txt")
+        end
+        if os.clock() - t0 > budget then say("-- %s depasse (%.0f s)", nom, os.clock() - t0) end
+        PHASE_END = math.huge
+        home()
+    end
+
+    run("env", 20, phase1)
+    V.place = game.PlaceId == PLACE
+    run("capacites", 20, phase2)
+    run("arbre", 40, phase3)
+    run("remotes", 40, phase4)
+    run("scripts", 240, phase5)
+    run("donnees", 60, phase6)
+    run("censure", 30, phase7)
+    run("zone", 150, phase8)
+    run("temoin", 40, function() V.ctrl = phase9() end)
+    run("orientation", 60, phase10)
+    run("placements", 180, function() V.placement = phase11(V.ctrl) end)
+    run("portee", 120, function() V.reach = phase12(V.ctrl) end)
+    run("cadence", 120, function() V.cadence = phase13() end)
+    run("propriete", 80, function() V.prop = phase14() end)
+    run("kill", 60, function() V.kill = phase15() end)
+    run("blocage", 60, function() V.bloque = phase16() end)
+    run("farm", 90, function() V.hits, V.deaths = phase17() end)
+    run("derive", 30, phase18)
+    run("pas", 60, phase19)
+    run("quete", 150, phase20)
+    run("tp", 60, phase21)
+    run("armes", 60, phase22)
+    run("interface", 30, phase23)
+    run("verdict", 30, verdict)
+
+    if not V.placement then V.placement = "diagonale" end
+    if V.reach <= 0 then V.reach = 12 end
+    if V.cadence <= 0 then V.cadence = 0.37 end
+    say("FIN")
+    head.Text = "WL2 DUMPER v11 · termine"
+end)
