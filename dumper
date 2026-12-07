@@ -1,23 +1,51 @@
 -- ============================================================
---  WL2 SONDE v4 — sortie ECRAN (console inutile) + fichier + presse-papiers
+--  WL2 SONDE v5 — env robuste / sortie de zone / bonds / autorite
 -- ============================================================
 local Players = game:GetService("Players")
 local LP      = Players.LocalPlayer
 local SG      = game:GetService("StarterGui")
+local RS      = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
-local LOG = "wl2_sonde_v4.txt"
+local LOG = "wl2_sonde_v5.txt"
 local BUF, LINES, n = {}, {}, 0
-local canWrite = type(writefile) == "function"
 local label, scroll
-
-local function flush()
-    if canWrite then pcall(writefile, LOG, table.concat(BUF, "\n")) end
-end
 
 local function notify(t, txt)
     pcall(function()
         SG:SetCore("SendNotification", { Title = t, Text = txt, Duration = 6 })
     end)
+end
+
+-- ---------- résolution des fonctions executor ----------
+local F, SRC = {}, {}
+local function resolve(name)
+    local ok, g = pcall(function() return getgenv() end)
+    if ok and type(g) == "table" and type(rawget(g, name)) == "function" then
+        return rawget(g, name), "getgenv"
+    end
+    if type(rawget(_G, name)) == "function" then
+        return rawget(_G, name), "_G"
+    end
+    local ok2, env = pcall(function() return getfenv() end)
+    if ok2 and type(env) == "table" and type(rawget(env, name)) == "function" then
+        return rawget(env, name), "getfenv"
+    end
+    return nil, nil
+end
+for _, k in ipairs({"writefile","appendfile","getconstants","getnilinstances","hookmetamethod",
+                    "getrawmetatable","getnamecallmethod","setreadonly","getconnections",
+                    "queue_on_teleport","isnetworkowner","newcclosure","setclipboard","identifyexecutor",
+                    "decompile","getgenv"}) do
+    local fn, src = resolve(k)
+    F[k] = fn
+    SRC[k] = src
+end
+local function has(k) return F[k] ~= nil end
+
+local canWrite = has("writefile")
+local function flush()
+    if canWrite then pcall(F.writefile, LOG, table.concat(BUF, "\n")) end
 end
 
 local function say(...)
@@ -40,8 +68,6 @@ local function say(...)
 end
 
 local function head(t) say(("\n===== %s ====="):format(t)) end
-local function has(f) return type(rawget(_G, f)) == "function" end
-
 local function S(name, fn)
     head(name)
     local s = os.clock()
@@ -50,17 +76,15 @@ local function S(name, fn)
     say(("-- %s %.2fs --"):format(name, os.clock() - s))
     flush()
 end
-
 local function getHRP()
     local c = LP.Character
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
--- ---------------- interface ----------------
+-- ---------- interface ----------
 local okUI = pcall(function()
     local pg = LP:WaitForChild("PlayerGui", 10)
     assert(pg, "PlayerGui indisponible")
-
     local sg = Instance.new("ScreenGui")
     sg.Name = "WL2Sonde"
     sg.ResetOnSpawn = false
@@ -93,7 +117,7 @@ local okUI = pcall(function()
     title.TextSize = 12
     title.TextColor3 = Color3.fromRGB(190, 210, 255)
     title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Text = "WL2 SONDE v4"
+    title.Text = "WL2 SONDE v5"
     title.Parent = bar
 
     local function btn(txt, x, cb)
@@ -110,11 +134,10 @@ local okUI = pcall(function()
         local c2 = Instance.new("UICorner") c2.CornerRadius = UDim.new(0, 4) c2.Parent = b
         b.MouseButton1Click:Connect(cb)
     end
-
     btn("cop", -76, function()
-        if type(setclipboard) == "function" then
-            pcall(setclipboard, table.concat(BUF, "\n"))
-            notify("Sonde", "rapport copie dans le presse-papiers")
+        if has("setclipboard") then
+            pcall(F.setclipboard, table.concat(BUF, "\n"))
+            notify("Sonde", "rapport copie")
         else
             notify("Sonde", "setclipboard indisponible")
         end
@@ -144,27 +167,19 @@ local okUI = pcall(function()
     label.Parent = scroll
 end)
 
-notify("WL2 SONDE", okUI and "demarrage" or "panneau indisponible, sortie fichier")
+notify("WL2 SONDE v5", okUI and "demarrage" or "panneau indisponible")
 
 local T0 = os.clock()
 
 local okTop, errTop = xpcall(function()
 
-local RS         = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
-
-if canWrite then pcall(writefile, LOG, "WL2 SONDE v4\n") end
+if canWrite then pcall(F.writefile, LOG, "WL2 SONDE v5\n") end
 
 for _ = 1, 100 do
     if getHRP() then break end
     task.wait(0.2)
 end
-if not getHRP() then
-    say("PAS DE PERSONNAGE — arret")
-    flush()
-    notify("WL2 SONDE", "pas de personnage")
-    return
-end
+if not getHRP() then say("PAS DE PERSONNAGE") flush() return end
 
 local ORIGIN = getHRP().CFrame
 local CHARS  = workspace:FindFirstChild("CharactersAndNPCs")
@@ -172,27 +187,67 @@ local QT     = workspace:FindFirstChild("QuestTarget")
 local Events = RS:FindFirstChild("Events")
 local Remotes= RS:FindFirstChild("Remotes")
 local Attack = Remotes and Remotes:FindFirstChild("Attack")
+local SaveZone = workspace:FindFirstChild("SaveZone")
+local ZonePart = SaveZone and SaveZone:FindFirstChild("SaveZonepart")
 
 local folders = {}
 if Events then folders[#folders+1] = Events end
 if Remotes then folders[#folders+1] = Remotes end
 
-S("A. CAPACITES", function()
-    say("executor : " .. (has("identifyexecutor") and tostring(select(1, identifyexecutor())) or "inconnu"))
-    for _, f in ipairs({"decompile","getscriptbytecode","getconstants","getnilinstances","hookmetamethod",
-                        "getnamecallmethod","getrawmetatable","setreadonly","getconnections","queue_on_teleport",
-                        "writefile","isnetworkowner","newcclosure","setclipboard","identifyexecutor"}) do
-        say(("  %-20s %s"):format(f, has(f) and "OUI" or "non"))
+local function cfAt(pos) return CFrame.new(pos) * (ORIGIN - ORIGIN.Position) end
+
+local function hopTo(pos, hold)
+    local target = cfAt(pos)
+    local conn = RunService.RenderStepped:Connect(function()
+        local r = getHRP()
+        if r then
+            r.CFrame = target
+            r.AssemblyLinearVelocity = Vector3.zero
+        end
+    end)
+    task.wait(hold or 0.18)
+    conn:Disconnect()
+    task.wait(0.12)
+end
+
+local function hopDir(dir, dist, hold)
+    local r = getHRP()
+    if not r then return false end
+    hopTo(r.Position + dir.Unit * dist, hold)
+    return true
+end
+
+local function zoneGap()
+    if not ZonePart then return nil end
+    local r = getHRP()
+    if not r then return nil end
+    local half = ZonePart.Size.Magnitude / 2
+    return (r.Position - ZonePart.Position).Magnitude - half
+end
+
+-- ------------------------------------------------------------
+S("A. RESOLUTION DES FONCTIONS", function()
+    say("getgenv : " .. (has("getgenv") and "OUI" or "non"))
+    for _, k in ipairs({"identifyexecutor","writefile","getconstants","getnilinstances","hookmetamethod",
+                        "setreadonly","getnamecallmethod","getconnections","queue_on_teleport",
+                        "isnetworkowner","newcclosure","setclipboard","decompile"}) do
+        say(("  %-20s %s"):format(k, has(k) and ("OUI via " .. SRC[k]) or "ABSENT"))
     end
-    local ok, r = pcall(function() return getHRP().Parent:GetModelCFrame() end)
-    say(("  GetModelCFrame       %s"):format(ok and "OUI" or "non"))
-    local ok2, o = pcall(function() return getHRP():GetNetworkOwner() end)
-    say(("  owner joueur         %s"):format(ok2 and tostring(o) or "err"))
+    if has("identifyexecutor") then
+        local ok, id = pcall(F.identifyexecutor)
+        say("executor : " .. tostring(ok and id or "?"))
+    else
+        say("!! aucune fonction executor resolue — mauvais executor ou injection rate")
+    end
+    local ok, e = pcall(function() return getHRP():GetNetworkOwner() end)
+    say(("GetNetworkOwner : %s"):format(ok and tostring(e) or ("erreur " .. tostring(e))))
+    local ok2 = pcall(function() return getHRP().Parent:GetModelCFrame() end)
+    say("GetModelCFrame : " .. (ok2 and "OUI" or "non"))
 end)
 
 S("B. INSTANCES NON PARENTEES", function()
     if not has("getnilinstances") then say("indisponible") return end
-    local ok, list = pcall(getnilinstances)
+    local ok, list = pcall(F.getnilinstances)
     if not ok or type(list) ~= "table" then say("echec") return end
     local mobs, rem = 0, 0
     for _, i in ipairs(list) do
@@ -207,16 +262,16 @@ S("C. CONSTANTES", function()
     local seen, hits, scanned = {}, {}, 0
     for _, root in ipairs({RS, game:GetService("StarterPlayer"), LP.PlayerScripts, LP.PlayerGui}) do
         for _, s in ipairs(root:GetDescendants()) do
-            if scanned >= 1500 then break end
+            if scanned >= 1200 then break end
             if s:IsA("LuaSourceContainer") then
                 scanned = scanned + 1
-                local ok2, tbl = pcall(getconstants, s)
+                local ok2, tbl = pcall(F.getconstants, s)
                 if ok2 and type(tbl) == "table" then
                     for _, v in pairs(tbl) do
                         if type(v) == "string" and #v > 2 and #v < 80 then
                             local low = v:lower()
-                            if low:find("tp") or low:find("safe") or low:find("zone")
-                            or low:find("teleport") or low:find("anchor") or low:find("spawn") then
+                            if low:find("savezone") or low:find("tp") or low:find("teleport")
+                            or low:find("safe") or low:find("anchor") then
                                 if not seen[v] then
                                     seen[v] = true
                                     hits[#hits+1] = ("  %-42s <- %s"):format(v, s:GetFullName())
@@ -231,39 +286,37 @@ S("C. CONSTANTES", function()
         task.wait()
     end
     say(("scannes %d · retenues %d"):format(scanned, #hits))
-    for i = 1, math.min(#hits, 140) do say(hits[i]) end
+    for i = 1, math.min(#hits, 120) do say(hits[i]) end
 end)
 
-local inZone = false
-S("D. ZONE SAFE", function()
-    for k, v in pairs(LP:GetAttributes()) do
-        local lk = tostring(k):lower()
-        if lk:find("safe") or lk:find("zone") then
-            say(("  attribut %s = %s"):format(k, tostring(v)))
-            if lk:find("safe") and v == true then inZone = true end
-        end
-    end
-    say("SafeZone attribut : " .. tostring(LP:GetAttribute("SafeZone")))
-    local nhud = LP.PlayerGui:FindFirstChild("NHUD")
-    local st = nhud and nhud:FindFirstChild("SafeZoneText", true)
-    if st then
-        say(("NHUD.SafeZoneText : visible=%s / %s"):format(tostring(st.Visible),
-            st:IsA("TextLabel") and st.Text or "-"))
-        if st.Visible then inZone = true end
+S("D. ZONE SAFE + SORTIE", function()
+    if ZonePart then
+        say(("part zone : %s taille=%s"):format(ZonePart:GetFullName(), tostring(ZonePart.Size)))
+        local g = zoneGap()
+        say(("marge actuelle hors zone : %.0f studs"):format(g or -1))
     else
-        say("NHUD.SafeZoneText : absent")
+        say("SaveZonepart introuvable")
     end
-    local zparts = {}
-    for _, d in ipairs(workspace:GetDescendants()) do
-        local nm = d.Name:lower()
-        if d:IsA("BasePart") and (nm:find("safe") or nm:find("zone")) then zparts[#zparts+1] = d end
+    local st = LP.PlayerGui:FindFirstChild("NHUD")
+    local txt = st and st:FindFirstChild("SafeZoneText", true)
+    if txt then say(("SafeZoneText visible=%s / %s"):format(tostring(txt.Visible),
+        txt:IsA("TextLabel") and txt.Text or "-")) end
+
+    if not ZonePart then say("pas de zone : sortie ignoree") return end
+    local tries = 0
+    while tries < 12 do
+        local r = getHRP()
+        if not r then break end
+        local gap = zoneGap()
+        if gap and gap > 120 then break end
+        local dir = r.Position - ZonePart.Position
+        dir = Vector3.new(dir.X, 0, dir.Z)
+        if dir.Magnitude < 1 then dir = Vector3.new(0, 0, 1) end
+        hopDir(dir, 100, 0.2)
+        tries = tries + 1
+        say(("  bond %d · marge %.0f"):format(tries, zoneGap() or -1))
     end
-    say(("parts safe/zone : %d"):format(#zparts))
-    for i = 1, math.min(#zparts, 15) do
-        say(("  %s dist=%.0f"):format(zparts[i]:GetFullName(),
-            (zparts[i].Position - ORIGIN.Position).Magnitude))
-    end
-    say(("VERDICT : %s"):format(inZone and "DANS LA ZONE" or "hors zone"))
+    say(("sortie en %d bonds · marge finale %.0f"):format(tries, zoneGap() or -1))
 end)
 
 local catalog = {}
@@ -281,125 +334,101 @@ S("E. CATALOGUE REMOTES", function()
     for _, e in pairs(catalog) do say("  " .. e.name) end
 end)
 
-S("F. TELEPORT", function()
-    local function cfAt(pos) return CFrame.new(pos) * (ORIGIN - ORIGIN.Position) end
-    local function driftFrom(pos)
-        local out = {}
-        for _, t in ipairs({0.2, 0.8, 2.0}) do
-            task.wait(t)
-            local r = getHRP()
-            if not r then out[#out+1] = "HRP perdu" break end
-            out[#out+1] = ("%.0f"):format((r.Position - pos).Magnitude)
-        end
-        return table.concat(out, " / ")
-    end
-    local function back()
-        local r = getHRP()
-        if r then
-            r.Anchored = true
-            r.CFrame = ORIGIN
-            task.wait(0.12)
-            r.Anchored = false
-        end
-        task.wait(1.0)
-    end
-    local function sustained(pos, secs)
-        local conn = RunService.RenderStepped:Connect(function()
-            local r = getHRP()
-            if r then
-                r.CFrame = cfAt(pos)
-                r.AssemblyLinearVelocity = Vector3.zero
-            end
-        end)
-        task.wait(secs)
-        conn:Disconnect()
-    end
+S("F. TRAVEL PAR BONDS DE 100", function()
+    local r0 = getHRP()
+    if not r0 then say("pas de HRP") return end
+    local dir = r0.Position - ORIGIN.Position
+    dir = Vector3.new(dir.X, 0, dir.Z)
+    if dir.Magnitude < 5 then dir = Vector3.new(0, 0, 1) end
+    local start = r0.Position
+    say(("depart %s · direction %s"):format(tostring(start), tostring(dir.Unit)))
 
-    say("origine " .. tostring(ORIGIN.Position))
-    say("0) controle sans tp : " .. driftFrom(ORIGIN.Position))
-
-    for _, d in ipairs({40, 120, 300}) do
-        local pos = (ORIGIN * CFrame.new(0, 0, -d)).Position
-        say(("\n-- palier %d studs --"):format(d))
+    for i = 1, 5 do
+        hopDir(dir, 100, 0.2)
         local r = getHRP()
-        if r then r.CFrame = cfAt(pos) end
-        say(("  one-shot            : %s"):format(driftFrom(pos)))
-        back()
-        sustained(pos, 1.5)
-        say(("  soutenu puis relache : %s"):format(driftFrom(pos)))
-        local r2 = getHRP()
-        if r2 and (r2.Position - pos).Magnitude < 15 then
-            say("  => TENUE apres relachement")
-        else
-            say("  => PERDUE apres relachement")
-        end
-        back()
+        if not r then say("  HRP perdu") break end
+        say(("  bond %d · parcouru %.0f · ecart au point vise %.0f")
+            :format(i, (r.Position - start).Magnitude,
+                    ((start + dir.Unit * 100 * i) - r.Position).Magnitude))
+        task.wait(0.3)
     end
-    say("\nqueue_on_teleport : " .. (has("queue_on_teleport") and "disponible" or "indisponible"))
+    local r2 = getHRP()
+    if r2 then
+        say(("  total parcouru : %.0f studs"):format((r2.Position - start).Magnitude))
+        say("  (500 attendu si les bonds tiennent)")
+    end
 end)
 
 local owned = {}
-S("G. MOBS", function()
+S("G. MOBS + AUTORITE PAR ECRITURE", function()
     if not CHARS then say("CharactersAndNPCs absent") return end
-    local total, hrpN, mineN, noPos = 0, 0, 0, 0
+    local total, hrpN, noPos = 0, 0, 0
     for _, m in ipairs(CHARS:GetChildren()) do
         local h = m:FindFirstChildOfClass("Humanoid")
         if h and m ~= LP.Character then
             total = total + 1
             local hrp = m:FindFirstChild("HumanoidRootPart")
-            local part = hrp or m.PrimaryPart
-            local pos, how = nil, "aucune"
-            if part then
-                pos, how = part.Position, "HRP"
-            else
-                local ok, cf = pcall(function() return m:GetModelCFrame() end)
-                if ok and cf then pos, how = cf.Position, "ModelCFrame" end
-            end
-            if not pos then noPos = noPos + 1 end
-            local owner, mine = "n/a", false
+            if hrp then hrpN = hrpN + 1 end
+            local ok, piv = pcall(function() return m:GetPivot() end)
+            if not ok or not piv then noPos = noPos + 1 end
+            local owner = "n/a"
             if hrp then
-                hrpN = hrpN + 1
-                local ok, o = pcall(function() return hrp:GetNetworkOwner() end)
-                owner = ok and tostring(o) or "err"
-                if has("isnetworkowner") then
-                    local ok2, io = pcall(isnetworkowner, hrp)
-                    if ok2 and io then mine = true end
-                elseif ok and o == LP then
-                    mine = true
-                end
-                if mine then mineN = mineN + 1 ; owned[#owned+1] = m end
+                local ok2, o = pcall(function() return hrp:GetNetworkOwner() end)
+                if ok2 then owner = o and tostring(o) or "nil" end
             end
-            local distMe, near = "?", "?"
-            if pos then
-                distMe = ("%.0f"):format((pos - ORIGIN.Position).Magnitude)
-                if QT then
-                    local bd = math.huge
-                    for _, t in ipairs(QT:GetChildren()) do
-                        if t:IsA("BasePart") then
-                            local dd = (t.Position - pos).Magnitude
-                            if dd < bd then bd = dd end
-                        end
-                    end
-                    if bd < math.huge then near = ("%.0f"):format(bd) end
-                end
-            end
-            say(("%-26s HP=%d/%d owner=%s client=%s pos=%s distMoi=%s distCible=%s"):format(
-                m.Name, h.Health, h.MaxHealth, owner, tostring(mine), how, distMe, near))
+            local d = ok and piv and ("%.0f"):format((piv.Position - ORIGIN.Position).Magnitude) or "?"
+            say(("%-28s HP=%d HRP=%s pos=%s dist=%s"):format(
+                m.Name, h.Health, hrp and "oui" or "NON", ok and "pivot" or "aucune", d))
         end
     end
-    say(("\nbilan : %d mobs · %d HRP · %d client · %d sans position")
-        :format(total, hrpN, mineN, noPos))
+    say(("\nbilan : %d mobs · %d HRP · %d sans position"):format(total, hrpN, noPos))
+
+    head("G2. TEST D'AUTORITE (deplacement conserve ?)")
+    local tested = 0
+    for _, m in ipairs(CHARS:GetChildren()) do
+        if tested >= 4 then break end
+        local h = m:FindFirstChildOfClass("Humanoid")
+        local hrp = m:FindFirstChild("HumanoidRootPart")
+        if h and hrp and h.Health > 0 and m ~= LP.Character and h.MaxHealth <= 3000 then
+            tested = tested + 1
+            local ok, piv = pcall(function() return m:GetPivot() end)
+            if ok and piv then
+                local from = piv.Position
+                pcall(function()
+                    m:PivotTo(CFrame.new(from + Vector3.new(60, 0, 0)) * (piv - piv.Position))
+                end)
+                task.wait(0.25)
+                local ok2, piv2 = pcall(function() return m:GetPivot() end)
+                if ok2 and piv2 then
+                    local moved = (piv2.Position - from).Magnitude
+                    say(("  %-24s deplace de %.0f studs -> %s")
+                        :format(m.Name, moved, moved > 35 and "CONSERVE (client)" or "SNAP (serveur)"))
+                    if moved > 35 then owned[#owned+1] = m end
+                else
+                    say(("  %-24s pivot perdu"):format(m.Name))
+                end
+                task.wait(0.4)
+            end
+        end
+    end
+    if tested == 0 then say("aucun mob testable") end
+    say(("mobs cote client : %d"):format(#owned))
 end)
 
 S("H. VALIDATION DES COUPS", function()
     if not Attack or not CHARS then say("Attack ou mobs absent") return end
-    if inZone then say("ATTENTION : zone safe, deltas nuls attendus") end
+    local gap = zoneGap()
+    say(("marge hors zone : %.0f studs"):format(gap or -1))
+    if gap and gap < 60 then say("ATTENTION : encore proche de la zone") end
+
+    local me = getHRP()
+    if not me then say("pas de HRP") return end
     local best, bd = nil, math.huge
     for _, m in ipairs(CHARS:GetChildren()) do
         local h = m:FindFirstChildOfClass("Humanoid")
-        local hrp = m:FindFirstChild("HumanoidRootPart")
-        if h and h.Health > 0 and hrp and m ~= LP.Character and h.MaxHealth <= 20000 then
-            local d = (hrp.Position - ORIGIN.Position).Magnitude
+        local ok, piv = pcall(function() return m:GetPivot() end)
+        if h and h.Health > 0 and ok and piv and m ~= LP.Character and h.MaxHealth <= 20000 then
+            local d = (piv.Position - me.Position).Magnitude
             if d < bd then bd, best = d, m end
         end
     end
@@ -409,22 +438,19 @@ S("H. VALIDATION DES COUPS", function()
     if not best then say("aucun mob valide") return end
 
     local h = best:FindFirstChildOfClass("Humanoid")
-    local hrp = best:FindFirstChild("HumanoidRootPart")
-    local ch = LP.Character
-    local tool = ch and ch:FindFirstChildOfClass("Tool")
+    local okp, piv = pcall(function() return best:GetPivot() end)
+    local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
     local wname = tool and tool.Name or "Katana"
-    local owner = "n/a"
-    pcall(function() owner = tostring(hrp:GetNetworkOwner()) end)
-    local mobY = math.clamp(hrp.Position.Y - ORIGIN.Position.Y, -8, 8)
-    say(("cible %s HP=%d a %.0f studs · owner=%s"):format(best.Name, h.MaxHealth, bd, owner))
-    if owner ~= LP.Name then say("  (owner != joueur : pin non replique probable)") end
+    local mobY = okp and math.clamp(piv.Position.Y - me.Position.Y, -8, 8) or 0
+    say(("cible %s HP=%d a %.0f studs · arme %s"):format(best.Name, h.MaxHealth, bd, wname))
 
     local pinning, dist = true, 4
     local conn = RunService.RenderStepped:Connect(function()
-        local me = getHRP()
-        if pinning and hrp.Parent and me then
-            hrp.CFrame = me.CFrame * CFrame.new(0, mobY, -dist)
-            hrp.AssemblyLinearVelocity = Vector3.zero
+        local m2 = getHRP()
+        if pinning and m2 and best.Parent then
+            pcall(function()
+                best:PivotTo(m2.CFrame * CFrame.new(0, mobY, -dist))
+            end)
         end
     end)
 
@@ -446,8 +472,8 @@ S("H. VALIDATION DES COUPS", function()
 end)
 
 S("I. INSTA KILL", function()
-    say(("mobs client : %d"):format(#owned))
-    if #owned == 0 then say("aucun mob possede") return end
+    say(("mobs cote client : %d"):format(#owned))
+    if #owned == 0 then say("aucun mob client : Health=0 non testable") return end
     local target, low = nil, math.huge
     for _, m in ipairs(owned) do
         local h = m:FindFirstChildOfClass("Humanoid")
@@ -458,8 +484,9 @@ S("I. INSTA KILL", function()
     say(("test sur %s HP %d/%d"):format(target.Name, h.Health, h.MaxHealth))
     local before = h.Health
     h.Health = 0
-    task.wait(0.4)
-    say(("  force 0 : %d -> %d (%s)"):format(before, h.Health, h.Health == 0 and "accepte" or "restaure"))
+    task.wait(0.5)
+    say(("  force 0 : %d -> %d (%s)"):format(before, h.Health,
+        h.Health == 0 and "ACCEPTE" or "RESTAURE"))
 end)
 
 S("J. CAPTURE REMOTES (25 s)", function()
@@ -480,21 +507,22 @@ S("J. CAPTURE REMOTES (25 s)", function()
         if #e.args < 3 then e.args[#e.args+1] = line end
         if #captured < 200 then captured[#captured+1] = e.name .. " -> " .. line end
     end
-    local mt = getrawmetatable(game)
+    local ok, mt = pcall(F.getrawmetatable, game)
+    if not ok or not mt then say("metatable inaccessible") return end
     local old = mt.__namecall
     if not old then say("pas de __namecall") return end
     local function handler(self, ...)
-        local m = getnamecallmethod()
+        local m = F.getnamecallmethod()
         if m == "FireServer" or m == "InvokeServer" then pcall(record, self, ...) end
         return old(self, ...)
     end
-    local ok = pcall(function()
-        local fn = has("newcclosure") and newcclosure(handler) or handler
-        setreadonly(mt, false)
+    local ok2 = pcall(function()
+        local fn = has("newcclosure") and F.newcclosure(handler) or handler
+        F.setreadonly(mt, false)
         mt.__namecall = fn
-        setreadonly(mt, true)
+        F.setreadonly(mt, true)
     end)
-    if not ok then say("hook refuse") return end
+    if not ok2 then say("hook refuse") return end
 
     say("hook pose — 25 s :")
     say("  1) prends une quete")
@@ -505,9 +533,9 @@ S("J. CAPTURE REMOTES (25 s)", function()
         task.wait(1)
     end
     pcall(function()
-        setreadonly(mt, false)
+        F.setreadonly(mt, false)
         mt.__namecall = old
-        setreadonly(mt, true)
+        F.setreadonly(mt, true)
     end)
     say("hook retire")
 
@@ -527,29 +555,35 @@ end)
 
 S("RETOUR ORIGINE", function()
     local r = getHRP()
-    if r then
-        r.Anchored = true
-        r.CFrame = ORIGIN
-        task.wait(0.12)
-        r.Anchored = false
+    if not r then return end
+    local tries = 0
+    while tries < 20 and (r.Position - ORIGIN.Position).Magnitude > 40 do
+        local dir = ORIGIN.Position - r.Position
+        dir = Vector3.new(dir.X, 0, dir.Z)
+        hopDir(dir, 100, 0.15)
+        r = getHRP()
+        if not r then break end
+        tries = tries + 1
     end
+    hopTo(ORIGIN.Position, 0.15)
+    say(("retour en %d bonds"):format(tries))
 end)
 
-say(("\nFIN — %.1fs — fichier %s"):format(os.clock() - T0, LOG))
+say(("\nFIN — %.1fs — %s"):format(os.clock() - T0, LOG))
 flush()
 
 end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
 
 if not okTop then
     say("[FATAL] " .. errTop)
-    if type(writefile) == "function" then pcall(writefile, "wl2_sonde_v4_crash.txt", errTop) end
-    notify("WL2 SONDE", "erreur fatale — voir fichier")
+    if canWrite then pcall(F.writefile, "wl2_sonde_v5_crash.txt", errTop) end
+    notify("WL2 SONDE", "erreur fatale")
 end
 
 flush()
-if type(setclipboard) == "function" then
-    pcall(setclipboard, table.concat(BUF, "\n"))
-    notify("WL2 SONDE", "termine — rapport copie, colle-le ici")
+if has("setclipboard") then
+    pcall(F.setclipboard, table.concat(BUF, "\n"))
+    notify("WL2 SONDE", "termine — rapport copie")
 else
     notify("WL2 SONDE", "termine — bouton cop")
 end
