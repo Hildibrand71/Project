@@ -1,4 +1,4 @@
---[[ WEAK LEGACY 2 — HUB v30 ]]
+--[[ WEAK LEGACY 2 — HUB v31 ]]
 
 local Players = game:GetService("Players")
 local RS      = game:GetService("ReplicatedStorage")
@@ -10,13 +10,13 @@ local HS      = game:GetService("HttpService")
 local PLR     = Players.LocalPlayer
 local PG      = PLR:WaitForChild("PlayerGui")
 
-local ST = { live = true, gen = 0, phase = "idle", phaseAt = 0, target = nil }
-local CFG_VER = 30
+local ST = { live = true, gen = 0, phase = "idle", phaseAt = 0, target = nil, questAt = 0 }
+local CFG_VER = 31
 local CFG = {
     farm=false, autoQuest=false, radius=400, questOnly=true, extras=true,
     mode="derriere", dist=3.5, yOff=0, atkRate=0.09,
-    killY=-500, pinRate=2.5, hitTime=2, rePin=3, maxPins=2,
-    questMargin=0, manualLevel=0,
+    killY=-500, pinRate=2.5, hitTime=2, maxPins=2,
+    questMargin=0, manualLevel=0, grace=4,
     equip=true, skills=true, skillRate=2.5,
     speed=16, fly=false, flySpeed=60, esp=false, verbose=false,
 }
@@ -45,8 +45,8 @@ local ATK_RE, QTAKE, QQUIT, TPNPC = nil, nil, nil, nil
 local QBUSY, FBUSY = false, false
 local UIREFS, ERRS = {}, {}
 local ItemsMod
+local lvlCache, lvlAt = nil, 0
 
--- ================================================================ utils
 local function new(c, p, t)
     local o = Instance.new(c)
     if t then for k, v in next, t do pcall(function() o[k] = v end) end end
@@ -124,7 +124,6 @@ end
 if PLR.Character then bind(PLR.Character) end
 PLR.CharacterAdded:Connect(function(c) LOCK = nil; FBUSY = false; PIN = {}; task.wait(0.8); pcall(bind, c) end)
 
--- ================================================================ attaque
 local function moveset()
     local ms = PLR:FindFirstChild("Movesets")
     local s = ms and ms:FindFirstChild("Sword")
@@ -158,7 +157,6 @@ local function castSkills()
     end
 end
 
--- ================================================================ épinglage
 local function pin(mob)
     local n = node(mob)
     if not n then return end
@@ -168,7 +166,6 @@ local function pin(mob)
 end
 local function unpin(mob) PIN[mob] = nil end
 
--- un seul pilote pour tous les épinglages
 Run.RenderStepped:Connect(function()
     if not ST.live then return end
     local now = os.clock()
@@ -197,8 +194,7 @@ local function tp(dest)
     local hrp = root()
     if not hrp or not dest then return false end
     local from = hrp.Position
-    local dist = (dest - from).Magnitude
-    local steps = math.clamp(math.ceil(dist / 70), 1, 40)
+    local steps = math.clamp(math.ceil((dest - from).Magnitude / 70), 1, 40)
     for i = 1, steps do
         if not ST.live then return false end
         hrp = root(); if not hrp then return false end
@@ -210,9 +206,8 @@ local function tp(dest)
     return true
 end
 
--- téléport fiable vers un point lointain (quête)
 local function goTo(dest, npcName)
-    for attempt = 1, 4 do
+    for _ = 1, 4 do
         if not ST.live then return false end
         tp(dest)
         for _ = 1, 18 do
@@ -229,7 +224,6 @@ local function goTo(dest, npcName)
             hrp = root()
             if hrp and (hrp.Position - dest).Magnitude < 30 then return true end
         end
-        vlog("tp tentative " .. attempt .. " échouée")
     end
     return false
 end
@@ -246,23 +240,65 @@ local function standPos(n)
     return p + flat.Unit * CFG.dist + Vector3.new(0, CFG.yOff, 0)
 end
 
--- ================================================================ niveau / quêtes
+-- ================================================================ niveau
 function level()
     if CFG.manualLevel > 0 then return CFG.manualLevel end
-    local data = PLR:FindFirstChild("Data")
-    if data then
-        local lv = data:FindFirstChild("Level")
-        if lv and tonumber(lv.Value) then return tonumber(lv.Value) end
-    end
-    for _, d in next, PG:GetDescendants() do
-        if d:IsA("TextLabel") and d.Visible then
-            local n = d.Text:match("^%s*[Ll]evel%s+(%d+)%s*$")
-            if n then return tonumber(n) end
+    if lvlCache and os.clock() - lvlAt < 2 then return lvlCache end
+
+    local found
+    local function fromData(c)
+        for _, d in next, c:GetDescendants() do
+            if d:IsA("ValueBase") then
+                local n = d.Name:lower()
+                if n:find("level") or n:find("lvl") then
+                    local v = tonumber(d.Value)
+                    if v then return v end
+                end
+            end
         end
     end
-    return 1
+
+    local data = PLR:FindFirstChild("Data")
+    if data then found = fromData(data) end
+    if not found then
+        for _, k in ipairs({ "Level", "Lvl" }) do
+            local a = PLR:GetAttribute(k)
+            if typeof(a) == "number" then found = a break end
+        end
+    end
+    if not found then
+        local ls = PLR:FindFirstChild("leaderstats")
+        if ls then
+            for _, v in next, ls:GetChildren() do
+                local n = v.Name:lower()
+                if n:find("level") or n:find("lvl") then found = tonumber(v.Value); if found then break end end
+            end
+        end
+    end
+    if not found then
+        local vp = WS.CurrentCamera.ViewportSize
+        local best = -1
+        for _, d in next, PG:GetDescendants() do
+            if d:IsA("TextLabel") then
+                local n = tonumber(d.Text:match("[Ll]evel%s*:?%s*(%d+)"))
+                       or tonumber(d.Text:match("[Ll][Vv]%.?%s*:?%s*(%d+)"))
+                if n then
+                    local p = d.AbsolutePosition
+                    local sc = 0
+                    if d.Name:lower() == "level" then sc += 6 end
+                    if p.Y > vp.Y * 0.6 then sc += 3 end
+                    if p.X < vp.X * 0.4 then sc += 3 end
+                    if sc > best then best = sc; found = n end
+                end
+            end
+        end
+    end
+    lvlCache = found
+    lvlAt = os.clock()
+    return found or 1
 end
 
+-- ================================================================ quêtes
 local function questEntry(kind, i)
     local name = kind .. " " .. i
     local need = tonumber(info(name, "NeedLVL"))
@@ -281,7 +317,18 @@ end
 
 local function questActive()
     local a = PLR:GetAttribute("QuestMobs")
-    return typeof(a) == "string" and a ~= ""
+    if typeof(a) == "string" and a ~= "" then return true end
+    local q = PLR:FindFirstChild("Quest")
+    local n = q and q:FindFirstChild("QuestName")
+    if n and typeof(n.Value) == "string" and n.Value ~= "" and n.Value ~= "None" then return true end
+    return false
+end
+
+local function currentQuest()
+    local q = PLR:FindFirstChild("Quest")
+    local n = q and q:FindFirstChild("QuestName")
+    if n and typeof(n.Value) == "string" then return n.Value end
+    return "None"
 end
 
 local function pickQuest()
@@ -293,6 +340,10 @@ local function pickQuest()
         end
     end
     return best
+end
+
+local function quitQuest()
+    if QQUIT then pcall(function() QQUIT:FireServer() end) end
 end
 
 local function takeQuest(q)
@@ -313,12 +364,12 @@ local function takeQuest(q)
         end
     end
     task.wait(0.6)
-    if questActive() then LOCK = nil return true end
+    if questActive() then LOCK = nil ST.questAt = os.clock() return true end
     if QTAKE then
         for _, a in ipairs({ { npc }, { npc.Name }, { q.idx } }) do
             pcall(function() QTAKE:FireServer(table.unpack(a)) end)
             task.wait(0.35)
-            if questActive() then LOCK = nil return true end
+            if questActive() then LOCK = nil ST.questAt = os.clock() return true end
         end
     end
     LOCK = nil
@@ -342,6 +393,13 @@ local function questMobs()
         if h and h.Health > 0 then
             local key = m.Name:lower():gsub("%s", "")
             if next(names) == nil or names[key] then out[#out + 1] = m end
+        end
+    end
+    if #out == 0 and next(names) ~= nil then
+        -- repli : le nom peut différer, on prend les mobs vivants de la zone
+        for _, m in next, qt:GetChildren() do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 and not table.find(out, m) then out[#out + 1] = m end
         end
     end
     return out
@@ -400,11 +458,7 @@ end
 function killNearest()
     pcall(refresh)
     for _, e in ipairs(MOBS) do
-        if alive(e) and not PIN[e.m] then
-            pin(e.m)
-            log("kill " .. e.m.Name)
-            return
-        end
+        if alive(e) and not PIN[e.m] then pin(e.m); log("kill " .. e.m.Name); return end
     end
     log("aucune cible")
 end
@@ -416,6 +470,7 @@ function selfTest()
     add("Items", ItemsMod ~= nil)
     add("quêtes : " .. #QUESTS, #QUESTS > 0)
     add("niveau : " .. level(), true)
+    add("quête en cours : " .. currentQuest(), true)
     local p = pickQuest()
     add("choix : " .. (p and p.name or "aucun"), p ~= nil)
     add("Attack", ATK_RE ~= nil)
@@ -423,13 +478,12 @@ function selfTest()
     add("cibles : " .. #questMobs(), true)
     pcall(refresh)
     add("cache : " .. #MOBS, #MOBS > 0)
-    add("épinglés : " .. pinCount(), true)
     for k, v in next, ERRS do L[#L + 1] = "[ERR] " .. k .. " x" .. v end
     if UIREFS.out then pcall(function() UIREFS.out.Text = table.concat(L, "\n") end) end
 end
 
 function repairAll()
-    ERRS = {}; SKIP = {}; PIN = {}
+    ERRS = {}; SKIP = {}; PIN = {}; lvlCache = nil
     LOCK = nil; FBUSY, QBUSY = false, false; ST.gen += 1
     ST.target = nil; ST.phase = "idle"
     if PLR.Character then pcall(bind, PLR.Character) end
@@ -468,7 +522,7 @@ local function buildUI()
     })
     new("TextLabel", head, {
         Size = UDim2.new(1, -150, 0, 14), Position = UDim2.fromOffset(26, 28), BackgroundTransparency = 1,
-        Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = C.dim, Text = "hub v30",
+        Font = Enum.Font.Gotham, TextSize = 10, TextColor3 = C.dim, Text = "hub v31",
         TextXAlignment = Enum.TextXAlignment.Left,
     })
     new("UICorner", new("Frame", head, {
@@ -494,15 +548,13 @@ local function buildUI()
     close.MouseButton1Click:Connect(function() GUI.Enabled = false end)
 
     local rail = new("Frame", main, {
-        Size = UDim2.new(0, 104, 1, -76), Position = UDim2.fromOffset(0, 50),
-        BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        Size = UDim2.new(0, 104, 1, -76), Position = UDim2.fromOffset(0, 50), BackgroundColor3 = C.bg, BorderSizePixel = 0,
     })
     new("UIPadding", rail, { PaddingTop = UDim.new(0, 10), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 10) })
     new("UIListLayout", rail, { Padding = UDim.new(0, 4) })
 
     local body = new("Frame", main, {
-        Size = UDim2.new(1, -104, 1, -76), Position = UDim2.fromOffset(104, 50),
-        BackgroundColor3 = C.bg, BorderSizePixel = 0,
+        Size = UDim2.new(1, -104, 1, -76), Position = UDim2.fromOffset(104, 50), BackgroundColor3 = C.bg, BorderSizePixel = 0,
     })
     UIREFS.status = new("TextLabel", main, {
         Size = UDim2.new(1, -120, 0, 26), Position = UDim2.new(0, 112, 1, -26),
@@ -533,8 +585,7 @@ local function buildUI()
     for _, t in ipairs({ "Farm", "Quête", "Move", "Diag" }) do
         local b = new("TextButton", rail, {
             Size = UDim2.new(1, 0, 0, 30), BackgroundColor3 = C.bg, BorderSizePixel = 0,
-            Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = C.dim, Text = t,
-            TextXAlignment = Enum.TextXAlignment.Left,
+            Font = Enum.Font.Gotham, TextSize = 12, TextColor3 = C.dim, Text = t, TextXAlignment = Enum.TextXAlignment.Left,
         })
         new("UIPadding", b, { PaddingLeft = UDim.new(0, 10) })
         new("UICorner", b, { CornerRadius = UDim.new(0, 7) })
@@ -549,10 +600,7 @@ local function buildUI()
         })
     end
     local function card(parent)
-        local c = new("Frame", parent, {
-            Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = C.card,
-            BorderSizePixel = 0, AutomaticSize = Enum.AutomaticSize.Y,
-        })
+        local c = new("Frame", parent, { Size = UDim2.new(1, 0, 0, 0), BackgroundColor3 = C.card, BorderSizePixel = 0, AutomaticSize = Enum.AutomaticSize.Y })
         new("UICorner", c, { CornerRadius = UDim.new(0, 9) })
         new("UIStroke", c, { Color = C.line, Thickness = 1 })
         new("UIPadding", c, { PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8),
@@ -566,15 +614,9 @@ local function buildUI()
             Size = UDim2.new(1, -46, 1, 0), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
             TextSize = 12, TextColor3 = C.text, Text = label, TextXAlignment = Enum.TextXAlignment.Left,
         })
-        local pill = new("Frame", row, {
-            Size = UDim2.fromOffset(34, 18), Position = UDim2.new(1, -34, 0.5, -9),
-            BackgroundColor3 = C.card2, BorderSizePixel = 0,
-        })
+        local pill = new("Frame", row, { Size = UDim2.fromOffset(34, 18), Position = UDim2.new(1, -34, 0.5, -9), BackgroundColor3 = C.card2, BorderSizePixel = 0 })
         new("UICorner", pill, { CornerRadius = UDim.new(1, 0) })
-        local knob = new("Frame", pill, {
-            Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(2, 2),
-            BackgroundColor3 = Color3.fromRGB(140, 155, 175), BorderSizePixel = 0,
-        })
+        local knob = new("Frame", pill, { Size = UDim2.fromOffset(14, 14), Position = UDim2.fromOffset(2, 2), BackgroundColor3 = Color3.fromRGB(140, 155, 175), BorderSizePixel = 0 })
         new("UICorner", knob, { CornerRadius = UDim.new(1, 0) })
         local function paint()
             local on = CFG[key] == true
@@ -601,15 +643,9 @@ local function buildUI()
             Font = Enum.Font.Code, TextSize = 11, TextColor3 = C.accent, Text = tostring(math.floor(cur)),
             TextXAlignment = Enum.TextXAlignment.Right,
         })
-        local track = new("Frame", row, {
-            Size = UDim2.new(1, 0, 0, 4), Position = UDim2.new(0, 0, 0, 22),
-            BackgroundColor3 = C.card2, BorderSizePixel = 0,
-        })
+        local track = new("Frame", row, { Size = UDim2.new(1, 0, 0, 4), Position = UDim2.new(0, 0, 0, 22), BackgroundColor3 = C.card2, BorderSizePixel = 0 })
         new("UICorner", track, { CornerRadius = UDim.new(1, 0) })
-        local fill = new("Frame", track, {
-            Size = UDim2.new(math.clamp((cur - min) / (max - min), 0, 1), 0, 1, 0),
-            BackgroundColor3 = C.accent, BorderSizePixel = 0,
-        })
+        local fill = new("Frame", track, { Size = UDim2.new(math.clamp((cur - min) / (max - min), 0, 1), 0, 1, 0), BackgroundColor3 = C.accent, BorderSizePixel = 0 })
         new("UICorner", fill, { CornerRadius = UDim.new(1, 0) })
         local drag = false
         local function apply(x)
@@ -652,7 +688,7 @@ local function buildUI()
     slider(cf, "Rayon", 50, 2000, "radius")
     section(pf, "insta kill")
     local ck = card(pf)
-    slider(ck, "Durée d'épinglage (s)", 1, 8, "pinRate")
+    slider(ck, "Épinglage (s)", 1, 8, "pinRate")
     slider(ck, "Coups de secours (s)", 0, 6, "hitTime")
     slider(ck, "Épinglages simultanés", 1, 5, "maxPins")
     button(ck, "KILL LA CIBLE   [K]", killNearest, Color3.fromRGB(140, 46, 46))
@@ -692,6 +728,7 @@ local function buildUI()
     section(pq, "réglage")
     local cq = card(pq)
     slider(cq, "Marge de niveau", -30, 30, "questMargin")
+    slider(cq, "Délai d'apparition (s)", 1, 10, "grace")
     local box = new("TextBox", cq, {
         Size = UDim2.new(1, 0, 0, 26), BackgroundColor3 = C.card2, BorderSizePixel = 0,
         Font = Enum.Font.Gotham, TextSize = 11, TextColor3 = C.text,
@@ -702,10 +739,11 @@ local function buildUI()
     box.FocusLost:Connect(function()
         local n = tonumber(box.Text)
         CFG.manualLevel = (n and n > 0) and n or 0
+        lvlCache = nil
         save(); log("niveau " .. (CFG.manualLevel > 0 and ("forcé " .. n) or "auto"))
     end)
     UIREFS.qinfo = new("TextLabel", pq, {
-        Size = UDim2.new(1, 0, 0, 30), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
+        Size = UDim2.new(1, 0, 0, 34), BackgroundTransparency = 1, Font = Enum.Font.Gotham,
         TextSize = 11, TextColor3 = C.dim, Text = "—", TextWrapped = true,
         TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top,
     })
@@ -732,7 +770,7 @@ local function buildUI()
     end
     UIREFS.build = buildList
     button(pq, "RESCANNER", function() scanQuests(); buildList() end)
-    button(pq, "ABANDONNER", function() if QQUIT then pcall(function() QQUIT:FireServer() end) end end, Color3.fromRGB(110, 58, 30))
+    button(pq, "ABANDONNER", function() quitQuest() end, Color3.fromRGB(110, 58, 30))
     task.defer(function() scanQuests(); pcall(buildList) end)
 
     local pm = page("Move")
@@ -773,7 +811,6 @@ if not okUI then
     })
 end
 
--- ================================================================ rendu
 Run.RenderStepped:Connect(function()
     if not ST.live or not HRP or not HRP.Parent then return end
     if LOCK and not CFG.fly then
@@ -807,29 +844,53 @@ Run.RenderStepped:Connect(function()
     flyBody.Velocity = dir.Magnitude > 0 and dir.Unit * CFG.flySpeed or Vector3.zero
 end)
 
--- ================================================================ boucle unique
+-- ================================================================ boucles
 safeLoop("scan", fixed(0.45), function() if CFG.farm or CFG.autoQuest or CFG.esp then refresh() end end)
 
 safeLoop("auto", function() return CFG.atkRate end, function()
     local hrp, h = root(), hum()
     if not hrp or not h or h.Health <= 0 then return end
 
-    -- gestion de quête intégrée
     if CFG.autoQuest and not QBUSY then
         if questActive() then
+            local want = pickQuest()
+            local cur = currentQuest()
+            -- mauvaise quête en cours -> on l'abandonne
+            if want and cur ~= "None" and cur ~= want.name then
+                local known = false
+                for _, q in ipairs(QUESTS) do if q.name == cur then known = true break end end
+                if known or cur ~= "None" then
+                    QBUSY = true
+                    log("abandon : " .. cur .. " (attendu " .. want.name .. ")")
+                    quitQuest()
+                    task.wait(0.8)
+                    ST.questAt = 0
+                    QBUSY = false
+                    return
+                end
+            end
             if #questMobs() == 0 then
-                QBUSY = true
-                if QQUIT then pcall(function() QQUIT:FireServer() end) end
-                task.wait(0.7)
-                QBUSY = false
+                if os.clock() - ST.questAt > CFG.grace then
+                    QBUSY = true
+                    log("quête vide -> abandon")
+                    quitQuest()
+                    task.wait(0.8)
+                    ST.questAt = 0
+                    QBUSY = false
+                end
                 return
             end
         else
             QBUSY = true
             if #QUESTS == 0 then scanQuests() end
             local q = pickQuest()
-            if q then log("quête " .. q.name .. " -> " .. (takeQuest(q) and "OK" or "échec"))
-            else log("aucune quête au niveau " .. level()) end
+            if q then
+                local ok = takeQuest(q)
+                log("quête " .. q.name .. " -> " .. (ok and "OK" or "échec"))
+                if ok then ST.questAt = os.clock() end
+            else
+                log("aucune quête au niveau " .. level())
+            end
             QBUSY = false
             return
         end
@@ -842,7 +903,6 @@ safeLoop("auto", function() return CFG.atkRate end, function()
     end
     if FBUSY or QBUSY then return end
 
-    -- cible
     local pick
     for _, e in ipairs(MOBS) do
         if alive(e) and not PIN[e.m] and not skipped(e.m) then pick = e break end
@@ -852,31 +912,22 @@ safeLoop("auto", function() return CFG.atkRate end, function()
         ST.target = nil; ST.phase = "idle"
         return
     end
-
-    if ST.target ~= pick.m then
-        ST.target = pick.m; ST.phase = "pin"; ST.phaseAt = os.clock()
-    end
+    if ST.target ~= pick.m then ST.target = pick.m; ST.phase = "pin"; ST.phaseAt = os.clock() end
     local elapsed = os.clock() - ST.phaseAt
 
     if ST.phase == "pin" then
         if pinCount() < math.max(1, CFG.maxPins) then pin(pick.m) end
         if elapsed > CFG.pinRate then
-            if pick.h.Health > 0 then
-                ST.phase = "hit"; ST.phaseAt = os.clock(); unpin(pick.m)
-            else
-                ST.target = nil
-            end
+            if pick.h.Health > 0 then ST.phase = "hit"; ST.phaseAt = os.clock(); unpin(pick.m)
+            else ST.target = nil end
         end
-    else -- phase de coups de secours
-        if elapsed > CFG.hitTime then
-            ST.phase = "pin"; ST.phaseAt = os.clock()
+    else
+        if elapsed > CFG.hitTime then ST.phase = "pin"; ST.phaseAt = os.clock()
         else
             local stand = standPos(pick.n)
             if (hrp.Position - stand).Magnitude > 12 then
                 FBUSY = true; pcall(tp, stand); FBUSY = false
-            else
-                LOCK = stand
-            end
+            else LOCK = stand end
             face(pick.n.Position)
             m1()
             if CFG.skills then pcall(castSkills) end
@@ -904,10 +955,7 @@ safeLoop("esp", fixed(0.8), function()
     if not CFG.esp then return end
     for _, e in ipairs(MOBS) do
         if alive(e) then
-            local bb = new("BillboardGui", ESPF, {
-                Size = UDim2.fromOffset(170, 26), AlwaysOnTop = true,
-                StudsOffset = Vector3.new(0, 3, 0), Adornee = e.n,
-            })
+            local bb = new("BillboardGui", ESPF, { Size = UDim2.fromOffset(170, 26), AlwaysOnTop = true, StudsOffset = Vector3.new(0, 3, 0), Adornee = e.n })
             new("TextLabel", bb, {
                 Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
                 TextSize = 11, TextStrokeTransparency = 0,
@@ -921,13 +969,12 @@ end)
 safeLoop("labels", fixed(1.2), function()
     if UIREFS.qinfo then
         local q = pickQuest()
-        UIREFS.qinfo.Text = string.format("niveau %d · choix : %s [%s-%s] · en cours : %s",
-            level(), q and q.name or "—", q and q.need or "—", q and tostring(q.max) or "—", tostring(questActive()))
+        UIREFS.qinfo.Text = string.format("niveau %d · choix : %s [%s-%s]\nen cours : %s · cibles : %d",
+            level(), q and q.name or "—", q and q.need or "—", q and tostring(q.max) or "—",
+            currentQuest(), #questMobs())
     end
     if UIREFS.kinfo then
-        local cur = ST.target
-        UIREFS.kinfo.Text = string.format("phase : %s · épinglés : %d\ncible : %s", ST.phase, pinCount(),
-            cur and cur.Name or "—")
+        UIREFS.kinfo.Text = string.format("phase : %s · épinglés : %d", ST.phase, pinCount())
     end
 end)
 
@@ -957,4 +1004,4 @@ end)
 scanQuests()
 pcall(refresh)
 _G.VL2 = { CFG = CFG, api = { test = selfTest, kill = killNearest, stop = stopAll, unload = unload } }
-log("v30 prêt — " .. #QUESTS .. " quêtes, niveau " .. level())
+log("v31 prêt — " .. #QUESTS .. " quêtes, niveau " .. level())
