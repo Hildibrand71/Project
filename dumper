@@ -1,0 +1,180 @@
+--[[ VL2 DUMPER — à lancer avec Potassium
+     Écrit dans vl2_dump/ et copie le résumé au presse-papiers ]]
+
+local Players = game:GetService("Players")
+local RS = game:GetService("ReplicatedStorage")
+local WS = game:GetService("Workspace")
+local PLR = Players.LocalPlayer
+
+local OUT = "vl2_dump"
+pcall(function() if not isfolder(OUT) then makefolder(OUT) end end)
+
+local function safeName(s)
+    return (tostring(s):gsub("[^%w_%-%. ]", "_"):sub(1, 55))
+end
+
+local KEYWORDS = {
+    "QuestTake", "QuestQuit", "QuestMobs", "QuestTarget", "MultiQuestTake",
+    "Quest", "Attack", "MaxHealth", "Req", "Kill", "TPNPC", "Damage",
+}
+
+local function interesting(src)
+    local hits = {}
+    for line in src:gmatch("[^\n]+") do
+        local low = line:lower()
+        for _, k in ipairs(KEYWORDS) do
+            if low:find(k:lower(), 1, true) then
+                hits[#hits + 1] = line:match("^%s*(.-)%s*$"):sub(1, 220)
+                break
+            end
+        end
+        if #hits > 120 then break end
+    end
+    return hits
+end
+
+local function getSource(s)
+    local ok, d = pcall(function() return decompile(s) end)
+    if ok and typeof(d) == "string" and #d > 0 then return d, "decompile" end
+    local ok2, b = pcall(function() return getscriptbytecode(s) end)
+    if ok2 and typeof(b) == "string" and #b > 0 then
+        local ok3, t = pcall(function() return dumpstring(b) end)
+        if ok3 and typeof(t) == "string" and #t > 0 then return t, "dumpstring" end
+        return nil, "bytecode " .. #b
+    end
+    if s.Source and #s.Source > 0 then return s.Source, "source" end
+    return nil, "vide"
+end
+
+print("[DUMP] collecte des scripts...")
+local scripts = {}
+local okAll, all = pcall(function() return getscripts() end)
+if okAll and typeof(all) == "table" then
+    for _, s in next, all do
+        if typeof(s) == "Instance" then scripts[#scripts + 1] = s end
+    end
+end
+if #scripts == 0 then
+    for _, d in next, game:GetDescendants() do
+        if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript") then
+            scripts[#scripts + 1] = d
+        end
+    end
+end
+print("[DUMP] scripts trouvés : " .. #scripts)
+
+local summary = {
+    "=== VL2 DUMP ===",
+    "date : " .. os.date("%Y-%m-%d %H:%M"),
+    "scripts : " .. #scripts,
+    "",
+}
+
+-- ---- remotes
+summary[#summary + 1] = "--- REMOTES ---"
+for _, fname in ipairs({ "Remotes", "Events" }) do
+    local f = RS:FindFirstChild(fname)
+    if f then
+        for _, d in next, f:GetDescendants() do
+            if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
+                summary[#summary + 1] = d:GetFullName() .. " [" .. d.ClassName .. "]"
+            end
+        end
+    end
+end
+
+-- ---- niveau requis réel sur chaque NPC
+summary[#summary + 1] = ""
+summary[#summary + 1] = "--- NPC DE QUÊTE / NIVEAU REQUIS ---"
+local talk = WS:FindFirstChild("TalkNPC")
+if talk then
+    for _, m in next, talk:GetChildren() do
+        local texts = {}
+        for _, d in next, m:GetDescendants() do
+            if d:IsA("TextLabel") and d.Text ~= "" then texts[#texts + 1] = d.Text end
+        end
+        summary[#summary + 1] = m.Name .. " | " .. table.concat(texts, " / ")
+    end
+else
+    summary[#summary + 1] = "TalkNPC absent"
+end
+
+-- ---- mobs et PV max
+summary[#summary + 1] = ""
+summary[#summary + 1] = "--- MOBS / PV MAX ---"
+local ctn = WS:FindFirstChild("CharactersAndNPCs")
+if ctn then
+    local seen = {}
+    for _, m in next, ctn:GetChildren() do
+        local h = m:FindFirstChildOfClass("Humanoid")
+        if h then
+            local key = m.Name:gsub("_%b{}", "")
+            if not seen[key] then
+                seen[key] = true
+                summary[#summary + 1] = key .. " | MaxHealth=" .. tostring(h.MaxHealth)
+            end
+        end
+    end
+end
+
+-- ---- joueur
+summary[#summary + 1] = ""
+summary[#summary + 1] = "--- JOUEUR ---"
+for k, v in next, PLR:GetAttributes() do summary[#summary + 1] = "@" .. k .. " = " .. tostring(v) end
+local ls = PLR:FindFirstChild("leaderstats")
+if ls then
+    for _, v in next, ls:GetChildren() do summary[#summary + 1] = "stat " .. v.Name .. " = " .. tostring(v.Value) end
+end
+
+-- ---- labels d'interface contenant des chiffres
+summary[#summary + 1] = ""
+summary[#summary + 1] = "--- LABELS UI (recherche du niveau) ---"
+local pg = PLR:FindFirstChildOfClass("PlayerGui")
+if pg then
+    local n = 0
+    for _, d in next, pg:GetDescendants() do
+        if d:IsA("TextLabel") and d.Visible and d.Text:find("%d") then
+            n += 1
+            if n > 80 then break end
+            local p = d.AbsolutePosition
+            summary[#summary + 1] = string.format("[%d,%d] %s : %s", math.floor(p.X), math.floor(p.Y), d.Name, d.Text:sub(1, 60))
+        end
+    end
+end
+
+-- ---- scripts
+summary[#summary + 1] = ""
+summary[#summary + 1] = "--- SCRIPTS ET LIGNES UTILES ---"
+local done, failed, bytes = 0, 0, 0
+for i, s in ipairs(scripts) do
+    if not s.Parent then continue end
+    local src, how = getSource(s)
+    local path = safeName(s:GetFullName())
+    if src then
+        bytes += #src
+        pcall(function() writefile(OUT .. "/" .. i .. "_" .. path .. ".txt", src) end)
+        local hits = interesting(src)
+        if #hits > 0 then
+            summary[#summary + 1] = string.format("[%d] %s (%s) — %d lignes, %d utiles",
+                i, s:GetFullName(), how, #src:gsub("\n", "\n") + 1, #hits)
+            for _, h in ipairs(hits) do summary[#summary + 1] = "    " .. h end
+        end
+        done += 1
+    else
+        failed += 1
+        summary[#summary + 1] = string.format("[%d] %s — ÉCHEC (%s)", i, s:GetFullName(), how)
+    end
+    if i % 6 == 0 then
+        print(string.format("[DUMP] %d/%d — ok %d, échec %d", i, #scripts, done, failed))
+        task.wait()
+    end
+end
+
+summary[#summary + 1] = ""
+summary[#summary + 1] = string.format("TOTAL : %d décompilés, %d échecs, %d octets", done, failed, bytes)
+
+local text = table.concat(summary, "\n")
+pcall(function() writefile(OUT .. "/00_RESUME.txt", text) end)
+pcall(function() setclipboard(text) end)
+print("[DUMP] terminé — " .. #summary .. " lignes, copié au presse-papiers")
+print("[DUMP] fichiers complets dans le dossier " .. OUT)
