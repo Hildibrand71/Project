@@ -1,6 +1,5 @@
 -- ============================================================
---  WEAK LEGACY 2 — HUB v33
---  Farm diagonal 12 studs · insta kill a l'autorite · quete 5 args
+--  WEAK LEGACY 2 — HUB v34
 -- ============================================================
 local Players    = game:GetService("Players")
 local RS         = game:GetService("ReplicatedStorage")
@@ -16,20 +15,19 @@ end
 local isOwner = G("isnetworkowner")
 
 local CHARS   = workspace:FindFirstChild("CharactersAndNPCs")
-local QT      = workspace:FindFirstChild("QuestTarget")
 local SaveZone= workspace:FindFirstChild("SaveZone")
 local ZonePart= SaveZone and SaveZone:FindFirstChild("SaveZonepart")
 local Events  = RS:FindFirstChild("Events")
 local Remotes = RS:FindFirstChild("Remotes")
 local Attack  = Remotes and Remotes:FindFirstChild("Attack")
-local QuestTake  = Events and Events:FindFirstChild("QuestTake")
-local QuestQuit  = Events and Events:FindFirstChild("QuestQuit")
-local TPNPC      = Events and Events:FindFirstChild("TPNPC")
-local RepeatQ    = Remotes and Remotes:FindFirstChild("RepeatQuest")
+local QuestTake = Events and Events:FindFirstChild("QuestTake")
+local QuestQuit = Events and Events:FindFirstChild("QuestQuit")
+local TPNPC     = Events and Events:FindFirstChild("TPNPC")
+local RepeatQ   = Remotes and Remotes:FindFirstChild("RepeatQuest")
 
 local CFG = {
     farm = false, insta = true, autoQuest = true, questOnly = true, repeatQ = false,
-    dist = 12, cadence = 0.33, grace = 1.6, range = 1200, hideOnRS = true,
+    dist = 12, cadence = 0.33, grace = 1.6, abandon = 6, range = 1200, hideOnRS = true,
 }
 
 local function hrp() local c = LP.Character; return c and c:FindFirstChild("HumanoidRootPart") end
@@ -40,19 +38,19 @@ local function level()
     local d = LP:FindFirstChild("Data")
     if d then
         local lv = d:FindFirstChild("Levels")
-        if lv and lv:IsA("ValueBase") then return tonumber(lv.Value) or 1 end
+        if lv and lv:IsA("ValueBase") then return math.floor(tonumber(lv.Value) or 1) end
     end
     local ls = LP:FindFirstChild("leaderstats")
     if ls then
         local lv = ls:FindFirstChild("Level")
-        if lv then return tonumber(lv.Value) or 1 end
+        if lv then return math.floor(tonumber(lv.Value) or 1) end
     end
     return 1
 end
 local function beli()
     local d = LP:FindFirstChild("Data")
     local b = d and d:FindFirstChild("Beli")
-    return b and tonumber(b.Value) or 0
+    return b and math.floor(tonumber(b.Value) or 0) or 0
 end
 local function inZone()
     if not ZonePart then return false end
@@ -60,6 +58,7 @@ local function inZone()
     if not r then return false end
     return (r.Position - ZonePart.Position).Magnitude < ZonePart.Size.Magnitude / 2
 end
+local function norm(s) return (tostring(s):gsub("%s+", ""):lower()) end
 
 -- ---------------- quetes ----------------
 local ITEMS, DB = nil, {}
@@ -73,12 +72,16 @@ local function loadQuests()
     ITEMS = t
     for k, v in pairs(t) do
         if type(v) == "table" and v.NeedKill then
-            DB[#DB+1] = {
-                Name = v.QuestNameServer or (type(k) == "string" and k) or "",
-                Need = v.NeedKill, Lvl = v.NeedLVL or 1, Max = v.MaxLVL or 9999,
-                Rew = v.Reward or "", Target = v.TargetName or "",
-                Cat = v.Category or "", Atk = v.AttackName or "",
-            }
+            local nm = v.QuestNameServer or (type(k) == "string" and k) or ""
+            if nm ~= "" then
+                DB[#DB+1] = {
+                    Name = nm, Need = math.floor(tonumber(v.NeedKill) or 1),
+                    Lvl = math.floor(tonumber(v.NeedLVL) or 1),
+                    Max = math.floor(tonumber(v.MaxLVL) or 9999),
+                    Rew = v.Reward or "", Target = v.TargetName or "",
+                    Cat = v.Category or "", Atk = v.AttackName or "",
+                }
+            end
         end
     end
     table.sort(DB, function(a, b) return a.Lvl < b.Lvl end)
@@ -100,9 +103,9 @@ end
 local function activeQuest()
     local txt = questBar()
     if #txt == 0 then return nil end
-    local low = txt:lower()
+    local ntxt = norm(txt)
     for _, q in ipairs(DB) do
-        if q.Target ~= "" and low:find(q.Target:lower(), 1, true) then return q end
+        if q.Target ~= "" and ntxt:find(norm(q.Target), 1, true) then return q end
     end
     return nil
 end
@@ -140,14 +143,21 @@ rail.Parent = main
 local rc = Instance.new("UICorner") rc.CornerRadius = UDim.new(0, 12) rc.Parent = rail
 
 local head = Instance.new("Frame")
-head.Size = UDim2.new(1, -58, 0, 46)
+head.Size = UDim2.new(1, -58, 0, 50)
 head.Position = UDim2.new(0, 58, 0, 0)
 head.BackgroundColor3 = Color3.fromRGB(19, 22, 30)
 head.BorderSizePixel = 0
 head.Parent = main
+local hc = Instance.new("UICorner") hc.CornerRadius = UDim.new(0, 12) hc.Parent = head
+local hmask = Instance.new("Frame")
+hmask.Size = UDim2.new(1, 0, 0, 14)
+hmask.Position = UDim2.new(0, 0, 1, -14)
+hmask.BackgroundColor3 = Color3.fromRGB(19, 22, 30)
+hmask.BorderSizePixel = 0
+hmask.Parent = head
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(0, 240, 0, 20)
+title.Size = UDim2.new(0, 210, 0, 18)
 title.Position = UDim2.new(0, 14, 0, 6)
 title.BackgroundTransparency = 1
 title.Font = Enum.Font.GothamBold
@@ -158,7 +168,7 @@ title.Text = "WEAK LEGACY 2"
 title.Parent = head
 
 local banner = Instance.new("TextLabel")
-banner.Size = UDim2.new(0, 300, 0, 14)
+banner.Size = UDim2.new(0, 240, 0, 14)
 banner.Position = UDim2.new(0, 14, 0, 26)
 banner.BackgroundTransparency = 1
 banner.Font = Enum.Font.Code
@@ -169,8 +179,8 @@ banner.Text = "niveau ?"
 banner.Parent = head
 
 local status = Instance.new("TextLabel")
-status.Size = UDim2.new(0, 190, 0, 16)
-status.Position = UDim2.new(1, -206, 0, 8)
+status.Size = UDim2.new(0, 180, 0, 14)
+status.Position = UDim2.new(1, -196, 0, 8)
 status.BackgroundTransparency = 1
 status.Font = Enum.Font.Gotham
 status.TextSize = 11
@@ -180,10 +190,10 @@ status.Text = "inactif"
 status.Parent = head
 
 local zoneTag = Instance.new("TextLabel")
-zoneTag.Size = UDim2.new(0, 190, 0, 14)
-zoneTag.Position = UDim2.new(1, -206, 0, 26)
+zoneTag.Size = UDim2.new(0, 180, 0, 14)
+zoneTag.Position = UDim2.new(1, -196, 0, 26)
 zoneTag.BackgroundTransparency = 1
-zoneTag.Font = Enum.Font.Gotham
+zoneTag.Font = Enum.Font.GothamBold
 zoneTag.TextSize = 11
 zoneTag.TextColor3 = Color3.fromRGB(120, 220, 160)
 zoneTag.TextXAlignment = Enum.TextXAlignment.Right
@@ -191,8 +201,8 @@ zoneTag.Text = ""
 zoneTag.Parent = head
 
 local body = Instance.new("Frame")
-body.Size = UDim2.new(1, -58, 1, -46)
-body.Position = UDim2.new(0, 58, 0, 46)
+body.Size = UDim2.new(1, -58, 1, -50)
+body.Position = UDim2.new(0, 58, 0, 50)
 body.BackgroundTransparency = 1
 body.Parent = main
 
@@ -227,17 +237,21 @@ for i, name in ipairs(order) do
     pg.BackgroundTransparency = 1
     pg.Visible = false
     pg.Parent = body
+    local pl = Instance.new("UIListLayout")
+    pl.Padding = UDim.new(0, 8)
+    pl.SortOrder = Enum.SortOrder.LayoutOrder
+    pl.Parent = pg
     pages[name] = pg
 end
 
-local function card(parent, t, order_)
+local function card(parent, t, o)
     local f = Instance.new("Frame")
     f.Size = UDim2.new(1, -6, 0, 0)
     f.AutomaticSize = Enum.AutomaticSize.Y
     f.BackgroundColor3 = Color3.fromRGB(22, 26, 35)
     f.BorderSizePixel = 0
+    f.LayoutOrder = o or 0
     f.Parent = parent
-    f.LayoutOrder = order_ or 0
     local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 8) c.Parent = f
     local pad = Instance.new("UIPadding")
     pad.PaddingTop = UDim.new(0, 8) ; pad.PaddingBottom = UDim.new(0, 8)
@@ -304,7 +318,7 @@ local function slider(parent, text, min, max, get, set, mul)
     l.TextSize = 11
     l.TextColor3 = Color3.fromRGB(205, 215, 232)
     l.TextXAlignment = Enum.TextXAlignment.Left
-    l.Text = ("%s : %s"):format(text, tostring(get() / mul))
+    l.Text = ("%s : %s"):format(text, tostring(math.floor(get() / mul)))
     l.Parent = row
     local s = Instance.new("Frame")
     s.Size = UDim2.new(1, 0, 0, 6)
@@ -314,7 +328,7 @@ local function slider(parent, text, min, max, get, set, mul)
     s.Parent = row
     local sc = Instance.new("UICorner") sc.CornerRadius = UDim.new(1, 0) sc.Parent = s
     local fill = Instance.new("Frame")
-    fill.Size = UDim2.new((get() - min) / (max - min), 0, 1, 0)
+    fill.Size = UDim2.new(math.clamp((get() - min) / (max - min), 0, 1), 0, 1, 0)
     fill.BackgroundColor3 = Color3.fromRGB(48, 92, 190)
     fill.BorderSizePixel = 0
     fill.Parent = s
@@ -324,16 +338,27 @@ local function slider(parent, text, min, max, get, set, mul)
     hit.BackgroundTransparency = 1
     hit.Text = ""
     hit.Parent = s
+
+    local pressing = false
     local function apply(x)
+        if s.AbsoluteSize.X <= 0 then return end
         local rel = math.clamp((x - s.AbsolutePosition.X) / s.AbsoluteSize.X, 0, 1)
         local v = math.floor(min + rel * (max - min) + 0.5)
         set(v)
-        l.Text = ("%s : %s"):format(text, tostring(v / mul))
+        l.Text = ("%s : %s"):format(text, tostring(math.floor(v / mul)))
         fill.Size = UDim2.new(rel, 0, 1, 0)
     end
-    hit.MouseButton1Down:Connect(function() apply(UserInputService and UIS:GetMouseLocation().X or 0) end)
-    hit.MouseMoved:Connect(function()
-        if UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton1) then apply(UIS:GetMouseLocation().X) end
+    hit.MouseButton1Down:Connect(function()
+        pressing = true
+        apply(UIS:GetMouseLocation().X)
+    end)
+    UIS.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then pressing = false end
+    end)
+    UIS.InputChanged:Connect(function(input)
+        if pressing and input.UserInputType == Enum.UserInputType.MouseMovement then
+            apply(UIS:GetMouseLocation().X)
+        end
     end)
     return row
 end
@@ -353,7 +378,6 @@ local function btn(parent, text, cb)
     return b
 end
 
--- Farm
 local fp = pages["Farm"]
 local fc1 = card(fp, "Boucle", 1)
 pill(fc1, "Auto farm", function() return CFG.farm end, function(v) CFG.farm = v end)
@@ -380,7 +404,6 @@ liveInfo.TextColor3 = Color3.fromRGB(195, 205, 225)
 liveInfo.Text = "marge zone : ?"
 liveInfo.Parent = fc2
 
--- Quete
 local qp = pages["Quete"]
 local qc = card(qp, "Disponibles", 1)
 local qList = Instance.new("ScrollingFrame")
@@ -390,11 +413,12 @@ qList.BorderSizePixel = 0
 qList.ScrollBarThickness = 4
 qList.CanvasSize = UDim2.new(0, 0, 0, 0)
 qList.Parent = qc
-local ql = Instance.new("UIListLayout") ql.Padding = UDim.new(0, 4) ql.Parent = qList
+local qlay = Instance.new("UIListLayout") qlay.Padding = UDim.new(0, 4) qlay.Parent = qList
 
 local function refreshQuests()
-    qList:ClearAllChildren()
-    local lay = Instance.new("UIListLayout") lay.Padding = UDim.new(0, 4) lay.Parent = qList
+    for _, ch in ipairs(qList:GetChildren()) do
+        if ch:IsA("TextButton") then ch:Destroy() end
+    end
     local lv, y = level(), 0
     for _, q in ipairs(DB) do
         local b = Instance.new("TextButton")
@@ -406,7 +430,8 @@ local function refreshQuests()
         b.TextSize = 11
         b.TextXAlignment = Enum.TextXAlignment.Left
         b.TextColor3 = ok and Color3.fromRGB(210, 225, 250) or Color3.fromRGB(120, 130, 148)
-        b.Text = ("  %s  ·  niv %d  ·  %d kills"):format(q.Target ~= "" and q.Target or q.Name, q.Lvl, q.Need)
+        b.Text = ("  %s  ·  niv %d  ·  %d kills")
+            :format(q.Target ~= "" and q.Target or q.Name, q.Lvl, q.Need)
         b.Parent = qList
         local c = Instance.new("UICorner") c.CornerRadius = UDim.new(0, 5) c.Parent = b
         b.MouseButton1Click:Connect(function() takeQuest(q) end)
@@ -419,9 +444,8 @@ local qc2 = card(qp, "Actions", 2)
 btn(qc2, "Rafraichir", function() loadQuests() ; refreshQuests() end)
 btn(qc2, "Abandonner", quitQuest)
 
--- Tp
-local tp = pages["Tp"]
-local tpc = card(tp, "Destinations", 1)
+local tpp = pages["Tp"]
+local tpc = card(tpp, "Destinations", 1)
 local TPKEYS = {"MainWorldTP", "Ranked", "SwordsmithVillage", "FinalSelectionTP", "MugenTrainRaidTP",
                 "TanjiroBossTP", "InosukeBossTP", "SanemiTP", "PolygonTP", "SunV2Raid", "MoonV2Raid"}
 for _, k in ipairs(TPKEYS) do
@@ -433,13 +457,13 @@ for _, k in ipairs(TPKEYS) do
     end)
 end
 
--- Joueur
 local jp = pages["Joueur"]
 local jc = card(jp, "Deplacement", 1)
 slider(jc, "WalkSpeed", 16, 400, function() return math.floor((hum() and hum().WalkSpeed) or 16) end,
     function(v) local h = hum() if h then h.WalkSpeed = v end end)
 slider(jc, "JumpPower", 50, 300, function() return math.floor((hum() and hum().JumpPower) or 50) end,
     function(v) local h = hum() if h then h.JumpPower = v end end)
+
 local jc2 = card(jp, "Diagnostic", 2)
 local diag = Instance.new("TextLabel")
 diag.Size = UDim2.new(1, 0, 0, 0)
@@ -470,11 +494,10 @@ btn(jc2, "Lancer", function()
             end
         end
     end
-    diag.Text = ("niveau %d (Data.Levels) · mobs %d · racine %d · possedes %d · zone %s · quetes %d")
+    diag.Text = ("niveau %d · mobs %d · racine %d · possedes %d · zone %s · quetes %d")
         :format(level(), n, withRoot, owned, inZone() and "OUI" or "non", #DB)
 end)
 
--- Stats
 local sp = pages["Stats"]
 local sc = card(sp, "Personnage", 1)
 local statsLbl = Instance.new("TextLabel")
@@ -488,7 +511,6 @@ statsLbl.TextColor3 = Color3.fromRGB(205, 215, 232)
 statsLbl.Text = "-"
 statsLbl.Parent = sc
 
--- Reglages
 local rp = pages["Reglages"]
 local rgc = card(rp, "Interface", 1)
 pill(rgc, "Masquer avec RightShift", function() return CFG.hideOnRS end, function(v) CFG.hideOnRS = v end)
@@ -509,15 +531,15 @@ local function targetFor(q)
     if not CHARS then return nil end
     local me = hrp()
     if not me then return nil end
-    local want = q and q.Target ~= "" and q.Target or nil
+    local want = q and q.Target ~= "" and norm(q.Target) or nil
     local best, bd = nil, math.huge
     for _, m in ipairs(CHARS:GetChildren()) do
         local h = m:FindFirstChildOfClass("Humanoid")
         if h and h.Health > 0 and m ~= LP.Character then
             local ok = true
             if want then
-                local low = m.Name:lower()
-                ok = (low == want:lower()) or low:find(want:lower(), 1, true) ~= nil
+                local nm = norm(m.Name)
+                ok = (nm == want) or nm:find(want, 1, true) ~= nil or want:find(nm, 1, true) ~= nil
             end
             if ok or not CFG.questOnly then
                 local okp, piv = pcall(function() return m:GetPivot() end)
@@ -546,7 +568,8 @@ end)
 
 -- ---------------- boucle ----------------
 task.spawn(function()
-    local lastTake = 0
+    local lastTake, takenAt, lastQ = 0, 0, 0
+    local cachedQ, cachedAt = nil, 0
     while true do
         task.wait(0.05)
         if not CFG.farm then
@@ -554,8 +577,12 @@ task.spawn(function()
             status.Text = "inactif"
             task.wait(0.2)
         else
-            local q = CFG.autoQuest and activeQuest() or nil
             local now = os.clock()
+            if now - cachedAt > 0.3 then
+                cachedQ = CFG.autoQuest and activeQuest() or nil
+                cachedAt = now
+            end
+            local q = cachedQ
 
             if CFG.autoQuest and not q and now - lastTake > CFG.grace then
                 lastTake = now
@@ -566,6 +593,7 @@ task.spawn(function()
                 end
                 if pick then
                     takeQuest(pick)
+                    takenAt = now
                     status.Text = "quete : " .. pick.Target
                 end
             end
@@ -590,10 +618,12 @@ task.spawn(function()
                 pinOn = false
                 if q then
                     status.Text = "attente : " .. q.Target
-                    if CFG.autoQuest and now - lastTake > CFG.grace + 2 then
+                    if CFG.autoQuest and now - takenAt > CFG.abandon then
+                        takenAt = now
                         lastTake = now
                         quitQuest()
-                        status.Text = "abandon : quete sans cible"
+                        cachedQ = nil
+                        status.Text = "abandon : aucune cible"
                     end
                 else
                     status.Text = "aucune cible"
@@ -607,16 +637,18 @@ end)
 task.spawn(function()
     while true do
         local lv = level()
-        banner.Text = ("niveau %d  ·  %d HP  ·  %d Beli"):format(lv, (hum() and math.floor(hum().Health)) or 0, beli())
+        local hp = (hum() and math.floor(hum().Health)) or 0
+        banner.Text = ("niveau %d  ·  %d HP  ·  %d Beli"):format(lv, hp, beli())
         statsLbl.Text = ("niveau : %d\nHP : %d\nBeli : %d\nzone safe : %s\nmobs : %d\nquetes : %d")
-            :format(lv, (hum() and math.floor(hum().Health)) or 0, beli(),
-                    inZone() and "OUI" or "non", CHARS and #CHARS:GetChildren() or 0, #DB)
+            :format(lv, hp, beli(), inZone() and "OUI" or "non",
+                    CHARS and #CHARS:GetChildren() or 0, #DB)
         local z = inZone()
         zoneTag.Text = z and "ZONE SAFE" or ""
         zoneTag.TextColor3 = z and Color3.fromRGB(240, 180, 90) or Color3.fromRGB(120, 220, 160)
         local r = hrp()
         if ZonePart and r then
-            liveInfo.Text = ("marge zone : %.0f studs"):format((r.Position - ZonePart.Position).Magnitude - ZonePart.Size.Magnitude / 2)
+            liveInfo.Text = ("marge zone : %.0f studs")
+                :format((r.Position - ZonePart.Position).Magnitude - ZonePart.Size.Magnitude / 2)
         end
         task.wait(1)
     end
@@ -626,9 +658,7 @@ task.spawn(function()
     task.wait(1.5)
     loadQuests()
     refreshQuests()
-    if #DB == 0 then
-        status.Text = "quetes non chargees"
-    end
+    if #DB == 0 then status.Text = "quetes non chargees" end
 end)
 
-print("[WL2] hub v33 — 12 studs diagonal, cadence 0.33, quete 5 args")
+print("[WL2] hub v34")
