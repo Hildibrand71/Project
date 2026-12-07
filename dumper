@@ -1,5 +1,5 @@
 -- ============================================================
---  WL2 DUMPER v4 — racines ciblées, plafond, progression
+--  WL2 DUMPER v5 — idem v4 + calibration hors safe zone
 -- ============================================================
 local Players    = game:GetService("Players")
 local RS         = game:GetService("ReplicatedStorage")
@@ -236,6 +236,7 @@ head("PHASE 3 — MESURES RÉELLES")
 pcall(function()
     local Attack = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Attack")
     local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
+    local QT = workspace:FindFirstChild("QuestTarget")
     if not Attack or not CHARS then warn("Attack ou CharactersAndNPCs manquant") return end
 
     local function tool()
@@ -256,6 +257,35 @@ pcall(function()
         return nil, "aucune"
     end
 
+    local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not myRoot then warn("pas de HRP joueur") return end
+
+    local function safeZoneState()
+        local a = LP:GetAttribute("SafeZone")
+        if a ~= nil then return tostring(a) end
+        local nhud = LP.PlayerGui:FindFirstChild("NHUD")
+        local st = nhud and nhud:FindFirstChild("SafeZoneText", true)
+        if st then return st.Visible and "affiché" or "masqué" end
+        local sz = workspace:FindFirstChild("SafeZone")
+        if sz and sz:IsA("BasePart") then
+            return ((myRoot.Position - sz.Position).Magnitude <= math.max(sz.Size.X, sz.Size.Z) / 2) and "dans" or "hors"
+        end
+        return "inconnu"
+    end
+
+    local function farPoint()
+        local best, bd = nil, -1
+        if QT then
+            for _, c in ipairs(QT:GetChildren()) do
+                if c:IsA("BasePart") then
+                    local d = (c.Position - myRoot.Position).Magnitude
+                    if d > bd then bd, best = d, c.Position end
+                end
+            end
+        end
+        return best
+    end
+
     local cands = {}
     for _, m in ipairs(CHARS:GetChildren()) do
         local h = m:FindFirstChildOfClass("Humanoid")
@@ -267,7 +297,7 @@ pcall(function()
 
     local wp = 0
     for _, e in ipairs(cands) do if e.part then wp = wp + 1 end end
-    say(("résolus %d / %d (avec part: %d) · niveau: %d"):format(#cands, #CHARS:GetChildren(), wp, level()))
+    say(("résolus %d / %d (avec part: %d) · niveau: %d · safezone: %s"):format(#cands, #CHARS:GetChildren(), wp, level(), safeZoneState()))
     for i, e in ipairs(cands) do
         local p = e.part and e.part.Position or e.piv
         say(("%2d %-32s HP=%d/%d src=%s pos=%s"):format(i, e.m.Name, e.h.Health, e.h.MaxHealth, e.src,
@@ -275,37 +305,72 @@ pcall(function()
     end
     if #cands == 0 then warn("aucun mob") return end
 
-    local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    if not myRoot then warn("pas de HRP") return end
+    local target, anchor, pinning = nil, nil, true
+    local function alive() return target and target.h.Parent and target.h.Health > 0 end
 
-    local target, best = nil, math.huge
-    for _, e in ipairs(cands) do
-        if e.part then
-            local d = (e.part.Position - myRoot.Position).Magnitude
-            if d < best then best, target = d, e end
+    local function pick()
+        local best, bd = nil, math.huge
+        for _, e in ipairs(cands) do
+            if e.part and e.h.Health > 0 then
+                local d = (e.part.Position - myRoot.Position).Magnitude
+                if d < bd then bd, best = d, e end
+            end
         end
+        target = best or cands[1]
+        anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
     end
-    if not target then target = cands[1] end
-    say("cible :", target.m.Name, target.h.Health .. "/" .. target.h.MaxHealth, target.src)
+    pick()
 
-    local anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
-    local pinning = true
     local pin = RunService.RenderStepped:Connect(function()
-        if not pinning or not target.part or not target.part.Parent then return end
+        if not pinning or not target or not target.part or not target.part.Parent then return end
         target.part.CFrame = anchor
         target.part.AssemblyLinearVelocity = Vector3.zero
     end)
 
-    local function alive() return target.h.Parent and target.h.Health > 0 end
     local function hits()
         local hi = LP.PlayerGui:FindFirstChild("HitIndicator")
         local v = hi and hi:FindFirstChild("HitCount", true)
         return v and v.Value or -1
     end
 
+    local function tpPlayer(pos)
+        local ch = LP.Character
+        if not ch then return false end
+        ch:PivotTo(CFrame.new(pos + Vector3.new(0, 6, 0)))
+        task.wait(1.3)
+        myRoot = ch:FindFirstChild("HumanoidRootPart")
+        if not myRoot then return false end
+        if not alive() then pick() end
+        anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
+        return true
+    end
+
+    -- calibration : 3 essais, relocalisation si rien ne passe
+    local okHit = false
+    for attempt = 1, 3 do
+        if not alive() then pick() end
+        anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
+        task.wait(0.4)
+        local b = target.h.Health
+        Attack:FireServer("M1", tool(), false)
+        task.wait(0.7)
+        local d = b - target.h.Health
+        say(("calibration %d · safezone %s · cible %s · delta %d"):format(attempt, safeZoneState(), target.m.Name, d))
+        if d > 0 then okHit = true break end
+        local fp = farPoint()
+        if not fp then break end
+        say(("relocalisation -> %.0f, %.0f, %.0f"):format(fp.X, fp.Y, fp.Z))
+        if not tpPlayer(fp) then break end
+    end
+    if not okHit then
+        say("CALIBRATION ÉCHOUÉE — mesures ci-dessous non fiables")
+    else
+        say("calibration OK · cible " .. target.m.Name .. " " .. target.h.Health .. "/" .. target.h.MaxHealth)
+    end
+
     local dmgs = {}
     for i = 1, 20 do
-        if not alive() then say("morte au coup " .. i) break end
+        if not alive() then say("morte au coup " .. i) pick() break end
         local b = target.h.Health
         Attack:FireServer("M1", tool(), false)
         task.wait(0.55)
@@ -364,5 +429,5 @@ pcall(function()
 
     pinning = false
     pin:Disconnect()
-    say("FIN · " .. target.m.Name .. " · HP final " .. target.h.Health .. "/" .. target.h.MaxHealth)
+    say("FIN · " .. (target and target.m.Name or "?") .. " · HP final " .. (target and target.h.Health or 0))
 end)
