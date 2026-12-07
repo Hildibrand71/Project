@@ -1,372 +1,223 @@
---[[ ============================================================
-     WEAK LEGACY 2 — WAR MACHINE v23
-     RightShift : masquer     Ctrl+Alt+U : décharger
-     ============================================================ ]]
+--[[ WEAK LEGACY 2 — HUB v25
+     Base v19/v24, boucles blindées
+     RightShift : masquer ]]
 
-local Players, RS, Run, UIS, VIM, WS, HS =
-    game:GetService("Players"), game:GetService("ReplicatedStorage"),
-    game:GetService("RunService"), game:GetService("UserInputService"),
-    game:GetService("VirtualUser"), game:GetService("Workspace"),
-    game:GetService("HttpService")
+local Players = game:GetService("Players")
+local RS      = game:GetService("ReplicatedStorage")
+local Run     = game:GetService("RunService")
+local UIS     = game:GetService("UserInputService")
+local VIM     = game:GetService("VirtualUser")
+local WS      = game:GetService("Workspace")
+local HS      = game:GetService("HttpService")
+local PLR     = Players.LocalPlayer
+local PG      = PLR:WaitForChild("PlayerGui")
 
-local PLR = Players.LocalPlayer
-local PG  = PLR:WaitForChild("PlayerGui")
-
-local VERSION = "v23"
-local ST = {
-    live = true, busy = false, phase = "idle",
-    target = nil, targetSince = 0, lastHp = -1, stuck = 0,
-    kills = 0, hits = 0, fixes = 0,
-    questBusy = false, questTry = 0,
-}
+local ST = { live = true }
+local CFG_VER = 25
 
 local CFG = {
-    farm = false, radius = 400, questOnly = true, extras = true,
-    mode = "derriere", dist = 4, yOff = 0,
-    atkRate = 0.10, burst = 1,
-    killPct = 10, killY = -450, reTp = 0.15, killTimeout = 30,
-    deadY = 10, deadDrift = 30, maxKills = 3,
-    aura = false, auraRadius = 28,
-    autoQuest = false,
-    equip = false, swap = false, swapDelay = 4, skills = false, skillRate = 1.2,
-    speed = 16, fly = false, flySpeed = 60, noclip = true,
-    esp = false, verbose = false,
-    blacklist = "",
+    farm=false, radius=400, questOnly=true, extras=true,
+    mode="derriere", dist=4, yOff=0,
+    atkRate=0.10, burst=1,
+    killPct=10, killY=-450, reTp=0.15, killTimeout=30, deadY=10, deadDrift=30, maxKills=3,
+    aura=false, auraRadius=28,
+    autoQuest=false,
+    equip=false, swap=false, swapDelay=4, skills=false, skillRate=1.2,
+    speed=16, fly=false, flySpeed=60, noclip=true,
+    esp=false, verbose=false,
+    blacklist="",
 }
 
-local CFG_PATH = "vl2_cfg.json"
 pcall(function()
-    if isfile and isfile(CFG_PATH) then
-        local d = HS:JSONDecode(readfile(CFG_PATH))
-        for k, v in next, d do if CFG[k] ~= nil and type(v) == type(CFG[k]) then CFG[k] = v end end
+    if isfile and isfile("vl2_cfg.json") then
+        local d = HS:JSONDecode(readfile("vl2_cfg.json"))
+        if d.ver == CFG_VER then
+            for k, v in next, d do
+                if CFG[k] ~= nil and type(v) == type(CFG[k]) then CFG[k] = v end
+            end
+        end
     end
 end)
+
 local saveAt = 0
 local function save()
     if os.clock() - saveAt < 2 then return end
     saveAt = os.clock()
     pcall(function()
-        local d = {}
+        local d = { ver = CFG_VER }
         for k, v in next, CFG do if type(v) ~= "table" then d[k] = v end end
-        writefile(CFG_PATH, HS:JSONEncode(d))
+        writefile("vl2_cfg.json", HS:JSONEncode(d))
     end)
 end
 
--- ---------------------------------------------------------------- log + erreurs
-local UIREFS, ERR, REPAINT = {}, {}, {}
+-- ================================================================ état
+local TRACK, KILLING, SKIP, MOBS = {}, {}, {}, {}
+local LOCK, CHAR, HRP, HUM, NOPARTS = nil, nil, nil, nil, {}
+local ATK, ATK_ARGS, QTAKE, QQUIT, QTAKE_ARGS = {}, nil, nil, nil, nil
+local BUSY, QUEST_BUSY = false, false
+local UIREFS, ERRS = {}, {}
+local SKILL_KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
+
+local function new(cls, parent, props)
+    local o = Instance.new(cls)
+    if props then for k, v in next, props do pcall(function() o[k] = v end) end end
+    if parent then o.Parent = parent end
+    return o
+end
 
 local function log(t)
     print("[VL2] " .. tostring(t))
     if UIREFS.status then pcall(function() UIREFS.status.Text = tostring(t) end) end
 end
 local function vlog(t) if CFG.verbose then log(t) end end
-local function repaint(key)
-    local f = REPAINT[key]
-    if f then pcall(f) end
-end
 
-local function guard(name, fn)
-    local ok, e = xpcall(fn, debug.traceback)
-    if ok then ERR[name] = nil; return true end
-    local b = (ERR[name] or 0) + 1
-    ERR[name] = b
-    if b % 6 == 1 then
-        log("!" .. name .. " : " .. (tostring(e):match("[^\n]+") or "?"):sub(1, 85))
-    end
-    if b >= 30 then
-        ERR[name] = 0
-        if CFG[name] ~= nil then
-            CFG[name] = false
-            repaint(name)
-            log(name .. " coupé après erreurs répétées")
+-- boucle qui ne peut jamais mourir
+local function safeLoop(name, period, fn)
+    task.spawn(function()
+        while ST.live do
+            task.wait(period())
+            local ok, e = pcall(fn)
+            if not ok then
+                local n = (ERRS[name] or 0) + 1
+                ERRS[name] = n
+                if n % 10 == 1 then
+                    log("!" .. name .. " : " .. (tostring(e):match("[^\n]+") or "?"):sub(1, 80))
+                end
+            end
         end
+    end)
+end
+local function fixed(v) return function() return v end end
+
+local function chr()
+    local c = PLR.Character
+    if c and c.Parent and c:FindFirstChildOfClass("Humanoid") then return c end
+end
+local function root() local c = chr() return c and c:FindFirstChild("HumanoidRootPart") end
+local function hum() local c = chr() return c and c:FindFirstChildOfClass("Humanoid") end
+local function node(m)
+    if not m or not m.Parent then return nil end
+    return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart
+end
+local function isPlr(m) return Players:GetPlayerFromCharacter(m) ~= nil end
+local function alive(e)
+    return e and e.m and e.m.Parent and e.h and e.h.Parent and e.h.Health > 0
+           and e.n and e.n.Parent
+end
+local function killCount()
+    local n = 0
+    for _ in next, KILLING do n += 1 end
+    return n
+end
+local function skip(m, s) SKIP[m] = os.clock() + (s or 5) end
+local function skipped(m)
+    local t = SKIP[m]
+    if t then
+        if os.clock() < t then return true end
+        SKIP[m] = nil
     end
     return false
 end
 
--- ---------------------------------------------------------------- scheduler
-local JOBS, ORDER = {}, {}
-local function job(name, period, fn)
-    if not JOBS[name] then ORDER[#ORDER + 1] = name end
-    JOBS[name] = { period = period, nextAt = os.clock() + period, fn = fn }
-end
-
--- ---------------------------------------------------------------- net
-local NET = { attack = {}, profile = nil, bucket = {} }
-local SHAPES = {
-    function(m, p) return { m } end,
-    function(m, p) return { p } end,
-    function(m, p) return { m, p } end,
-    function(m, p) return { m.Name } end,
-    function(m, p) return { p, m } end,
-}
-
-local function allow(key, rate, burst)
-    local b = NET.bucket[key]
-    local now = os.clock()
-    if not b then NET.bucket[key] = { tokens = burst - 1, at = now }; return true end
-    b.tokens = math.min(burst, b.tokens + (now - b.at) / rate)
-    b.at = now
-    if b.tokens < 1 then return false end
-    b.tokens -= 1
-    return true
-end
-
-local function discover()
-    NET.attack = {}
-    local seen = {}
-    for _, folderName in ipairs({ "Remotes", "Events" }) do
-        local f = RS:FindFirstChild(folderName)
-        if f then
-            for _, d in next, f:GetDescendants() do
-                if d:IsA("RemoteEvent") and not seen[d] then
-                    local n = d.Name:lower()
-                    if n:find("attack") or n:find("combat") or n:find("hit") or n:find("damage") then
-                        seen[d] = true
-                        NET.attack[#NET.attack + 1] = d
-                    end
-                end
-            end
-        end
-    end
-    if NET.profile and not NET.profile.remote.Parent then NET.profile = nil end
-    return #NET.attack
-end
-
-local function fire(remote, shape, mob, pos)
-    local ok = pcall(function() remote:FireServer(table.unpack(shape(mob, pos))) end)
-    if ok then ST.hits += 1 end
-    return ok
-end
-
-local function strike(mob)
-    local n = mob and mob:FindFirstChild("HumanoidRootPart")
-    local pos = n and n.Position
-    if not pos then return end
-    if NET.profile then
-        if allow("atk", 0.02, 6) then fire(NET.profile.remote, NET.profile.shape, mob, pos) end
-    else
-        for _, r in ipairs(NET.attack) do
-            if allow("atk", 0.02, 6) then fire(r, SHAPES[1], mob, pos) end
-        end
-    end
-    local c = PLR.Character
-    local tool = c and c:FindFirstChildOfClass("Tool")
-    if tool then pcall(function() tool:Activate() end) end
-    if allow("mouse", 0.03, 3) then
-        pcall(function()
-            local sp, on = WS.CurrentCamera:WorldToViewportPoint(pos)
-            if on then
-                VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, true, game, 1)
-                VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, false, game, 1)
-            end
-        end)
-    end
-end
-
-local function probe()
-    if NET.profile or #NET.attack == 0 then return end
-    local mob = nextMob()
-    if not mob then return end
-    local h = mob:FindFirstChildOfClass("Humanoid")
-    local n = mob:FindFirstChild("HumanoidRootPart")
-    if not h or not n then return end
-    local start = h.Health
-    for _, r in ipairs(NET.attack) do
-        for i, shape in ipairs(SHAPES) do
-            fire(r, shape, mob, n.Position)
-            task.wait(0.12)
-            if h.Health < start or not h.Parent then
-                NET.profile = { remote = r, shape = shape }
-                log("attaque validée : " .. r.Name .. " forme " .. i)
-                return
-            end
-        end
-    end
-    log("aucune forme valide — capture manuelle nécessaire")
-end
-
--- ---------------------------------------------------------------- body
-local CHAR, HRP, HUM, NOPARTS = nil, nil, nil, {}
-local LOCK = nil
-
+-- ================================================================ personnage
 local function bind(c)
     CHAR = c
-    HRP = c:FindFirstChild("HumanoidRootPart")
+    HRP = c:FindFirstChild("HumanoidRootPart") or c:WaitForChild("HumanoidRootPart", 5)
     HUM = c:FindFirstChildOfClass("Humanoid")
     NOPARTS = {}
     task.spawn(function()
-        for _ = 1, 40 do
+        for _ = 1, 60 do
             if not HRP or not HRP.Parent then break end
+            local t = {}
             for _, p in next, c:GetDescendants() do
                 if p:IsA("BasePart") then
                     p.CanCollide = false
-                    NOPARTS[#NOPARTS + 1] = p
+                    t[#t + 1] = p
                 end
             end
+            NOPARTS = t
             task.wait(0.5)
         end
     end)
 end
 if PLR.Character then bind(PLR.Character) end
 PLR.CharacterAdded:Connect(function(c)
-    LOCK = nil; ST.target = nil; ST.phase = "idle"
-    task.wait(0.6)
-    bind(c)
+    LOCK = nil; BUSY = false
+    task.wait(0.8)
+    pcall(bind, c)
 end)
 
-local function face(pos)
-    if not HRP or not pos then return end
-    local d = pos - HRP.Position
-    if d.Magnitude < 0.05 then return end
-    local flat = Vector3.new(d.X, 0, d.Z)
-    if flat.Magnitude < 0.15 then
-        HRP.CFrame = CFrame.new(HRP.Position, HRP.Position + d)
-    else
-        HRP.CFrame = CFrame.lookAt(HRP.Position, HRP.Position + flat)
-    end
-end
-
-local function tp(dest)
-    if not HRP or not dest then return false end
-    local from = HRP.Position
-    local dist = (dest - from).Magnitude
-    if dist > 380 then
-        local steps = math.clamp(math.ceil(dist / 130), 2, 16)
-        for i = 1, steps do
-            if not ST.live or not HRP or not HRP.Parent then return false end
-            LOCK = from:Lerp(dest, i / steps)
-            HRP.CFrame = CFrame.new(LOCK)
-            Run.RenderStepped:Wait()
-        end
-    else
-        LOCK = dest
-        HRP.CFrame = CFrame.new(dest)
-    end
-    for _ = 1, 4 do Run.RenderStepped:Wait() end
-    if (HRP.Position - dest).Magnitude > 70 then
-        LOCK = dest
-        HRP.CFrame = CFrame.new(dest)
-        for _ = 1, 3 do Run.RenderStepped:Wait() end
-    end
-    return (HRP.Position - dest).Magnitude < 70
-end
-
-Run.RenderStepped:Connect(function()
-    if not ST.live or not HRP or not HRP.Parent then return end
-    if CFG.noclip then
-        for _, p in ipairs(NOPARTS) do
-            if p.Parent and p.CanCollide then p.CanCollide = false end
-        end
-    end
-    if LOCK and not CFG.fly then
-        HRP.AssemblyLinearVelocity = Vector3.zero
-        HRP.CFrame = CFrame.new(LOCK, hrp_look())
-    end
-end)
-
-function hrp_look()
-    local h = HRP
-    return h and h.CFrame.LookVector or Vector3.new(0, 0, -1)
-end
-
--- ---------------------------------------------------------------- world
-local MOBS, SKIP = {}, {}
-
-local function mobNode(m) return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart end
-local function skip(mob, secs) SKIP[mob] = os.clock() + (secs or 5) end
-local function skipped(mob)
-    local t = SKIP[mob]
-    if t then
-        if os.clock() < t then return true end
-        SKIP[mob] = nil
-    end
-    return false
-end
-
-local function blacklisted(name)
-    if CFG.blacklist == "" then return false end
-    for part in CFG.blacklist:gmatch("[^,]+") do
-        local p = part:match("^%s*(.-)%s*$"):lower()
-        if p ~= "" and name:lower():find(p, 1, true) then return true end
-    end
-    return false
-end
-
-local function collect()
-    local out, seen = {}, {}
-    local origin = HRP and HRP.Position
-    if not origin then MOBS = out return end
-
-    local function push(m, free)
-        local h = m:FindFirstChildOfClass("Humanoid")
-        local n = mobNode(m)
-        if not h or not n or h.Health <= 0 or seen[m] then return end
-        if Players:GetPlayerFromCharacter(m) then return end
-        if free and blacklisted(m.Name) then return end
-        seen[m] = true
-        out[#out + 1] = { m = m, h = h, n = n, d = (n.Position - origin).Magnitude, free = free }
-    end
-
-    if CFG.questOnly then
-        local qt = WS:FindFirstChild("QuestTarget")
-        if qt then for _, m in next, qt:GetChildren() do push(m, false) end end
-        local attr = PLR:GetAttribute("QuestMobs")
-        if typeof(attr) == "string" and attr ~= "" then
-            local ctn = WS:FindFirstChild("CharactersAndNPCs")
-            for part in attr:gmatch("[^,]+") do
-                local name = part:match("^%s*(.-)%s*$")
-                local m = ctn and ctn:FindFirstChild(name)
-                if m then push(m, false) end
+-- ================================================================ remotes
+local function discover()
+    ATK = {}
+    for _, fn in ipairs({ "Remotes", "Events" }) do
+        local f = RS:FindFirstChild(fn)
+        if f then
+            for _, d in next, f:GetDescendants() do
+                if d:IsA("RemoteEvent") then
+                    local n = d.Name:lower()
+                    if n:find("attack") or n:find("combat") then ATK[d] = true end
+                    if n == "questtake" then QTAKE = d end
+                    if n == "questquit" then QQUIT = d end
+                end
             end
         end
     end
-
-    if not CFG.questOnly or CFG.extras then
-        local ctn = WS:FindFirstChild("CharactersAndNPCs")
-        if ctn then
-            for _, m in next, ctn:GetChildren() do
-                local n = mobNode(m)
-                if n and (n.Position - origin).Magnitude <= CFG.radius then push(m, true) end
-            end
-        end
-    end
-
-    table.sort(out, function(a, b)
-        if a.free ~= b.free then return not a.free end
-        return a.d < b.d
-    end)
-    MOBS = out
-end
-
-local function nextMob()
-    for _, e in ipairs(MOBS) do
-        if e.m.Parent and e.h.Health > 0 and not ACTIVE[e.m] and not skipped(e.m) then return e.m end
-    end
-end
-
-local function standPos(n)
-    local p, cf = n.Position, n.CFrame
-    if CFG.mode == "dessus" then return p + Vector3.new(0, CFG.dist + CFG.yOff, 0) end
-    if CFG.mode == "dessous" then return p - Vector3.new(0, CFG.dist - CFG.yOff, 0) end
-    local dir
-    if CFG.mode == "derriere" then dir = -cf.LookVector
-    elseif CFG.mode == "devant" then dir = cf.LookVector
-    elseif CFG.mode == "gauche" then dir = -cf.RightVector
-    else dir = cf.RightVector end
-    local flat = Vector3.new(dir.X, 0, dir.Z)
-    if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, 1) end
-    return p + flat.Unit * CFG.dist + Vector3.new(0, CFG.yOff, 0)
-end
-
--- ---------------------------------------------------------------- combat
-local DMG = { ema = 0.01 }
-local TRACK, ACTIVE = {}, {}
-
-local function activeCount()
     local n = 0
-    for _ in next, ACTIVE do n += 1 end
+    for _ in next, ATK do n += 1 end
     return n
+end
+discover()
+
+pcall(function()
+    local mt = getrawmetatable(game)
+    local old = mt.__namecall
+    setreadonly(mt, false)
+    mt.__namecall = newcclosure(function(self, ...)
+        if getnamecallmethod() == "FireServer" then
+            if ATK[self] then ATK_ARGS = { ... } end
+            if self == QTAKE then QTAKE_ARGS = { ... } end
+        end
+        return old(self, ...)
+    end)
+    setreadonly(mt, true)
+end)
+
+-- ================================================================ attaque
+local function attack(mob)
+    if not mob or not mob.Parent then return end
+    local n = node(mob)
+    local pos = n and n.Position
+    if not pos then return end
+    for rmt in next, ATK do
+        local args
+        if ATK_ARGS then
+            args = {}
+            for i, v in ipairs(ATK_ARGS) do
+                local t = typeof(v)
+                if t == "Instance" then args[i] = mob
+                elseif t == "Vector3" then args[i] = pos
+                else args[i] = v end
+            end
+        else
+            args = { mob }
+        end
+        pcall(function() rmt:FireServer(table.unpack(args)) end)
+    end
+    local c = chr()
+    local tool = c and c:FindFirstChildOfClass("Tool")
+    if tool then pcall(function() tool:Activate() end) end
+    pcall(function()
+        local sp, on = WS.CurrentCamera:WorldToViewportPoint(pos)
+        if on then
+            VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, true, game, 1)
+            VIM:SendMouseButtonEvent(sp.X, sp.Y, 0, false, game, 1)
+        end
+    end)
+end
+
+local function burst(mob)
+    for _ = 1, math.max(1, CFG.burst) do pcall(attack, mob) end
 end
 
 local function pct(mob, h)
@@ -375,216 +226,53 @@ local function pct(mob, h)
     return math.clamp((t.max - h.Health) / t.max * 100, 0, 100)
 end
 
-local function noteDamage(mob, h)
-    local t = TRACK[mob]
-    if not t then return end
-    if ST.lastHp >= 0 and h.Health < ST.lastHp then
-        local d = (ST.lastHp - h.Health) / math.max(t.max, 1)
-        DMG.ema = DMG.ema * 0.8 + d * 0.2
-    end
-    ST.lastHp = h.Health
-end
+-- ================================================================ kill
+local function killMob(mob, h)
+    if KILLING[mob] then return end
+    if killCount() >= math.max(1, CFG.maxKills) then return end
+    local an = node(mob)
+    if not an then skip(mob, 3) return end
+    local anchor = an.Position
 
-local function kill(mob, h)
-    if ACTIVE[mob] then return end
-    if activeCount() >= CFG.maxKills then return end
-    local anchorNode = mobNode(mob)
-    if not anchorNode then skip(mob, 3); return end
-    local anchor = anchorNode.Position
-
-    ACTIVE[mob] = true
+    KILLING[mob] = true
     task.spawn(function()
-        local t0, lastHit, fixes, stall = os.clock(), 0, 0, 0
+        local t0, last = os.clock(), 0
         while ST.live and mob.Parent and h.Parent and h.Health > 0
               and (os.clock() - t0) < CFG.killTimeout do
             local ok = pcall(function()
-                local n = mobNode(mob)
-                if n then
+                local n = node(mob)
+                if n and n.Parent then
                     local p = n.Position
                     local dy = math.abs(p.Y - CFG.killY)
-                    local drift = (Vector3.new(p.X, 0, p.Z) - Vector3.new(anchor.X, 0, anchor.Z)).Magnitude
-                    if dy > CFG.deadY or drift > CFG.deadDrift then
+                    local dr = (Vector3.new(p.X, 0, p.Z) - Vector3.new(anchor.X, 0, anchor.Z)).Magnitude
+                    if dy > CFG.deadY or dr > CFG.deadDrift then
                         n.AssemblyLinearVelocity = Vector3.zero
                         n.CFrame = CFrame.new(Vector3.new(anchor.X, CFG.killY, anchor.Z), n.CFrame.LookVector)
-                        fixes += 1
-                        ST.fixes += 1
                     end
                 end
             end)
             if not ok then break end
-            if os.clock() - lastHit > math.max(0.12, CFG.atkRate) then
-                lastHit = os.clock()
-                for _ = 1, math.max(1, CFG.burst) do pcall(strike, mob) end
+            if os.clock() - last > math.max(0.12, CFG.atkRate) then
+                last = os.clock()
+                burst(mob)
             end
-            if h.Health >= h.MaxHealth * 0.999 then stall += 1 else stall = 0 end
-            if stall > 40 then break end
             task.wait(CFG.reTp)
         end
-        ACTIVE[mob] = nil
+        KILLING[mob] = nil
         TRACK[mob] = nil
-        if h.Health <= 0 then ST.kills += 1 else skip(mob, 6) end
-        vlog("kill " .. mob.Name .. " " .. string.format("%.1fs/%d corr", os.clock() - t0, fixes))
+        if h.Parent and h.Health > 0 then skip(mob, 6) end
+        vlog("kill " .. tostring(mob.Name) .. " " .. string.format("%.1fs", os.clock() - t0))
     end)
 end
 
--- ---------------------------------------------------------------- jobs combat
-job("collect", 0.45, function()
-    if CFG.farm or CFG.aura or CFG.esp then collect() end
-end)
-
-job("farm", 0.05, function()
-    if not CFG.farm then ST.phase = "idle" return end
-    if not HRP or not HUM or HUM.Health <= 0 then return end
-    if ST.busy then return end
-
-    local pick
-    for _, e in ipairs(MOBS) do
-        if e.m.Parent and e.h.Health > 0 and not ACTIVE[e.m] and not skipped(e.m) then pick = e break end
+-- ================================================================ monde
+local function blacklisted(name)
+    if CFG.blacklist == "" then return false end
+    for part in CFG.blacklist:gmatch("[^,]+") do
+        local p = part:match("^%s*(.-)%s*$"):lower()
+        if p ~= "" and name:lower():find(p, 1, true) then return true end
     end
-    if not pick then LOCK = nil; ST.phase = "idle"; ST.target = nil; return end
-
-    if ST.target ~= pick.m then
-        ST.target = pick.m
-        ST.targetSince = os.clock()
-        ST.lastHp = pick.h.Health
-        ST.stuck = 0
-    end
-
-    noteDamage(pick.m, pick.h)
-    if ST.lastHp == pick.h.Health then ST.stuck += 1 else ST.stuck = 0 end
-    if os.clock() - ST.targetSince > 2.5 and ST.stuck > 8 then
-        skip(pick.m, 5)
-        ST.target = nil
-        vlog("anti-blocage " .. pick.m.Name)
-        return
-    end
-
-    local stand = standPos(pick.n)
-    if (HRP.Position - stand).Magnitude > 10 then
-        ST.phase = "approach"
-        ST.busy = true
-        guard("tp", function() tp(stand) end)
-        ST.busy = false
-    else
-        ST.phase = "attack"
-        LOCK = stand
-    end
-    face(pick.n.Position)
-    for _ = 1, math.max(1, CFG.burst) do pcall(strike, pick.m) end
-
-    if pct(pick.m, pick.h) >= CFG.killPct then
-        ST.phase = "kill"
-        kill(pick.m, pick.h)
-    end
-end)
-
-job("aura", 0.15, function()
-    if not CFG.aura then return end
-    for _, e in ipairs(MOBS) do
-        if e.m.Parent and e.h.Health > 0 and e.d <= CFG.auraRadius and not skipped(e.m) then
-            pcall(strike, e.m)
-            if pct(e.m, e.h) >= CFG.killPct then kill(e.m, e.h) end
-        end
-    end
-end)
-
-job("probe", 1.5, function()
-    if (CFG.farm or CFG.aura) and not NET.profile then probe() end
-end)
-
--- ---------------------------------------------------------------- armes
-local PRIORITY = { "zenitsu", "sun", "moon", "flame", "water", "thunder", "sword", "katana", "blade", "saber", "spear", "axe" }
-local function score(n)
-    local low = n:lower()
-    for i, p in ipairs(PRIORITY) do if low:find(p) then return 100 - i end end
-    return 0
-end
-local function weapons()
-    local out = {}
-    local bp = PLR:FindFirstChild("Backpack")
-    if bp then for _, t in next, bp:GetChildren() do if t:IsA("Tool") then out[#out + 1] = t end end end
-    if CHAR then for _, t in next, CHAR:GetChildren() do if t:IsA("Tool") then out[#out + 1] = t end end end
-    table.sort(out, function(a, b)
-        local sa, sb = score(a.Name), score(b.Name)
-        if sa ~= sb then return sa > sb end
-        return a.Name < b.Name
-    end)
-    return out
-end
-local function equip(t)
-    if HUM and t and t.Parent then pcall(function() HUM:EquipTool(t) end) end
-end
-
-local swapIdx, lastSwap, lastSkill = 1, 0, 0
-job("equip", 0.4, function()
-    if not CHAR or not HUM then return end
-    local held = CHAR:FindFirstChildOfClass("Tool")
-    local list = weapons()
-    if CFG.swap and #list >= 2 then
-        if os.clock() - lastSwap > CFG.swapDelay then
-            lastSwap = os.clock()
-            swapIdx = swapIdx % 2 + 1
-            equip(list[swapIdx])
-        end
-    elseif CFG.equip and not held and #list > 0 then
-        equip(list[1])
-    end
-    if CFG.skills and held and os.clock() - lastSkill > CFG.skillRate then
-        lastSkill = os.clock()
-        for _, k in ipairs({ Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }) do
-            pcall(function()
-                VIM:SendKeyEvent(true, k, false, game)
-                VIM:SendKeyEvent(false, k, false, game)
-            end)
-        end
-    end
-end)
-
--- ---------------------------------------------------------------- quête
-local BR = {1,10,25,40,55,70,90,110,130,150,180,210,250,290,330,380,430,480,530,590,
-            650,710,770,830,900,970,1040,1110,1180,1260,1340,1420,1500,1580,1660,1740,1820,1900,1950,2000}
-
-local function level()
-    local a = PLR:GetAttribute("Level")
-    if typeof(a) == "number" then return a end
-    for _, d in next, PG:GetDescendants() do
-        if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then
-            local low = d.Text:lower()
-            if low:find("lvl") or low:find("level") or low:find("niv") then
-                local n = tonumber(d.Text:match("%d+"))
-                if n then return n end
-            end
-        end
-    end
-    return 1
-end
-
-local function questRemotes()
-    local ev = RS:FindFirstChild("Events")
-    if not ev then return end
-    return ev:FindFirstChild("QuestTake"), ev:FindFirstChild("QuestQuit")
-end
-
-local function qActive()
-    local a = PLR:GetAttribute("QuestMobs")
-    if typeof(a) == "string" and a ~= "" then return true end
-    local qt = WS:FindFirstChild("QuestTarget")
-    return (qt and #qt:GetChildren() > 0) and true or false
-end
-
-local function qList()
-    local out = {}
-    local ctn = WS:FindFirstChild("TalkNPC")
-    if not ctn then return out end
-    for _, m in next, ctn:GetChildren() do
-        local low = m.Name:lower()
-        if low:find("quest") then
-            local n = tonumber(m.Name:match("%d+"))
-            if n then out[#out + 1] = { m = m, i = n, boss = low:find("boss") ~= nil } end
-        end
-    end
-    table.sort(out, function(a, b) return a.i < b.i end)
-    return out
+    return false
 end
 
 function questMobs()
@@ -599,130 +287,237 @@ function questMobs()
     return out
 end
 
+local function refresh()
+    local out, seen = {}, {}
+    local hrp = root()
+    if not hrp then MOBS = out return end
+    local o = hrp.Position
+
+    local function push(m, free)
+        if seen[m] or isPlr(m) then return end
+        local h = m:FindFirstChildOfClass("Humanoid")
+        local n = node(m)
+        if not h or not n or h.Health <= 0 then return end
+        if free and blacklisted(m.Name) then return end
+        seen[m] = true
+        out[#out + 1] = { m = m, h = h, n = n, d = (n.Position - o).Magnitude, free = free }
+    end
+
+    if CFG.questOnly then
+        for _, m in ipairs(questMobs()) do push(m, false) end
+        local attr = PLR:GetAttribute("QuestMobs")
+        if typeof(attr) == "string" and attr ~= "" then
+            local ctn = WS:FindFirstChild("CharactersAndNPCs")
+            for part in attr:gmatch("[^,]+") do
+                local nm = part:match("^%s*(.-)%s*$")
+                local m = ctn and ctn:FindFirstChild(nm)
+                if m then push(m, false) end
+            end
+        end
+    end
+
+    if not CFG.questOnly or CFG.extras then
+        local ctn = WS:FindFirstChild("CharactersAndNPCs")
+        if ctn then
+            for _, m in next, ctn:GetChildren() do
+                local n = node(m)
+                if n and (n.Position - o).Magnitude <= CFG.radius then push(m, true) end
+            end
+        end
+    end
+
+    table.sort(out, function(a, b)
+        if a.free ~= b.free then return not a.free end
+        return a.d < b.d
+    end)
+    MOBS = out
+end
+
+local function standPos(n)
+    local p, cf = n.Position, n.CFrame
+    if CFG.mode == "dessus" then return p + Vector3.new(0, math.abs(CFG.dist) + CFG.yOff, 0) end
+    if CFG.mode == "dessous" then return p - Vector3.new(0, math.abs(CFG.dist) - CFG.yOff, 0) end
+    local dir
+    if CFG.mode == "derriere" then dir = -cf.LookVector
+    elseif CFG.mode == "devant" then dir = cf.LookVector
+    elseif CFG.mode == "gauche" then dir = -cf.RightVector
+    else dir = cf.RightVector end
+    local flat = Vector3.new(dir.X, 0, dir.Z)
+    if flat.Magnitude < 0.1 then flat = Vector3.new(0, 0, 1) end
+    return p + flat.Unit * CFG.dist + Vector3.new(0, CFG.yOff, 0)
+end
+
+-- ================================================================ armes
+local PRIORITY = { "zenitsu", "sun", "moon", "flame", "water", "thunder", "sword", "katana", "blade", "saber", "spear", "axe" }
+local function score(n)
+    local low = n:lower()
+    for i, p in ipairs(PRIORITY) do if low:find(p) then return 100 - i end end
+    return 0
+end
+function weapons()
+    local out = {}
+    local bp = PLR:FindFirstChild("Backpack")
+    if bp then for _, t in next, bp:GetChildren() do if t:IsA("Tool") then out[#out + 1] = t end end end
+    if CHAR and CHAR.Parent then
+        for _, t in next, CHAR:GetChildren() do if t:IsA("Tool") then out[#out + 1] = t end end
+    end
+    table.sort(out, function(a, b)
+        local sa, sb = score(a.Name), score(b.Name)
+        if sa ~= sb then return sa > sb end
+        return a.Name < b.Name
+    end)
+    return out
+end
+local function equipTool(t)
+    local h = hum()
+    if h and t and t.Parent then pcall(function() h:EquipTool(t) end) end
+end
+
+-- ================================================================ déplacement
+local function face(pos)
+    local hrp = root()
+    if not hrp or not pos then return end
+    local d = pos - hrp.Position
+    if d.Magnitude < 0.05 then return end
+    local flat = Vector3.new(d.X, 0, d.Z)
+    if flat.Magnitude < 0.15 then
+        hrp.CFrame = CFrame.new(hrp.Position, hrp.Position + d)
+    else
+        hrp.CFrame = CFrame.lookAt(hrp.Position, hrp.Position + flat)
+    end
+end
+
+local function tp(dest)
+    local hrp = root()
+    if not hrp or not dest then return false end
+    local from = hrp.Position
+    local dist = (dest - from).Magnitude
+    if dist > 380 then
+        local steps = math.clamp(math.ceil(dist / 130), 2, 16)
+        for i = 1, steps do
+            if not ST.live then return false end
+            hrp = root()
+            if not hrp then return false end
+            LOCK = from:Lerp(dest, i / steps)
+            hrp.CFrame = CFrame.new(LOCK)
+            Run.RenderStepped:Wait()
+        end
+    else
+        LOCK = dest
+        hrp.CFrame = CFrame.new(dest)
+    end
+    for _ = 1, 4 do Run.RenderStepped:Wait() end
+    hrp = root()
+    if not hrp then return false end
+    if (hrp.Position - dest).Magnitude > 70 then
+        LOCK = dest
+        hrp.CFrame = CFrame.new(dest)
+        for _ = 1, 3 do Run.RenderStepped:Wait() end
+    end
+    hrp = root()
+    return hrp and (hrp.Position - dest).Magnitude < 70
+end
+
+-- ================================================================ quête
+local BR = {1,10,25,40,55,70,90,110,130,150,180,210,250,290,330,380,430,480,530,590,
+            650,710,770,830,900,970,1040,1110,1180,1260,1340,1420,1500,1580,1660,1740,1820,1900,1950,2000}
+
+function level()
+    local a = PLR:GetAttribute("Level")
+    if typeof(a) == "number" then return a end
+    for _, d in next, PG:GetDescendants() do
+        if d:IsA("TextLabel") and d.Visible and d.Text ~= "" then
+            local low = d.Text:lower()
+            if low:find("lvl") or low:find("level") or low:find("niv") then
+                local n = tonumber(d.Text:match("%d+"))
+                if n then return n end
+            end
+        end
+    end
+    return 1
+end
+
+local function qActive()
+    local a = PLR:GetAttribute("QuestMobs")
+    if typeof(a) == "string" and a ~= "" then return true end
+    local qt = WS:FindFirstChild("QuestTarget")
+    return (qt and #qt:GetChildren() > 0) and true or false
+end
+
+function qList()
+    local out = {}
+    local ctn = WS:FindFirstChild("TalkNPC")
+    if not ctn then return out end
+    for _, m in next, ctn:GetChildren() do
+        local low = m.Name:lower()
+        if low:find("quest") then
+            local n = tonumber(m.Name:match("%d+"))
+            if n then out[#out + 1] = { m = m, i = n, boss = low:find("boss") ~= nil } end
+        end
+    end
+    table.sort(out, function(a, b) return a.i < b.i end)
+    return out
+end
+
 local function takeQuest(npc, idx, pos)
-    local take = questRemotes()
-    if not take then return false end
-    for _, args in ipairs({ { npc }, { npc.Name }, { idx }, {} }) do
-        pcall(function() take:FireServer(table.unpack(args)) end)
+    if not QTAKE then return false end
+    local forms = {}
+    if QTAKE_ARGS then
+        local a = {}
+        for i, v in ipairs(QTAKE_ARGS) do
+            local t = typeof(v)
+            if t == "Instance" then a[i] = npc
+            elseif t == "Vector3" then a[i] = pos
+            else a[i] = v end
+        end
+        forms[#forms + 1] = a
+    end
+    forms[#forms + 1] = { npc }
+    forms[#forms + 1] = { npc.Name }
+    forms[#forms + 1] = { idx }
+    forms[#forms + 1] = {}
+    for _, a in ipairs(forms) do
+        pcall(function() QTAKE:FireServer(table.unpack(a)) end)
         task.wait(0.3)
         if qActive() then return true end
     end
     return false
 end
 
-job("autoQuest", 1, function()
-    if not CFG.autoQuest or ST.questBusy then return end
-    if qActive() then
-        if #questMobs() > 0 then ST.questTry = 0 return end
-        ST.questBusy = true
-        local _, quit = questRemotes()
-        if quit then pcall(function() quit:FireServer() end) end
-        task.wait(0.5)
-        ST.questBusy = false
-        return
-    end
-
-    ST.questBusy = true
-    local lvl, list = level(), qList()
-    local best
-    for i = #list, 1, -1 do
-        local e = list[i]
-        local slot = e.boss and (e.i + 12) or e.i
-        if (BR[math.min(slot, #BR)] or 2000) <= lvl then best = e break end
-    end
-    if best then
-        local n = mobNode(best.m) or best.m:FindFirstChildWhichIsA("BasePart")
-        if n and HRP then
-            local dest = n.Position + Vector3.new(0, 3, 0)
-            guard("tp", function() tp(dest) end)
-            for _ = 1, 8 do
-                Run.RenderStepped:Wait()
-                if (HRP.Position - dest).Magnitude > 8 then HRP.CFrame = CFrame.new(dest) end
-            end
-            face(n.Position)
-            for _, d in next, best.m:GetDescendants() do
-                if d:IsA("ProximityPrompt") then pcall(function() fireproximityprompt(d) end)
-                elseif d:IsA("ClickDetector") then pcall(function() fireclickdetector(d) end) end
-            end
-            task.wait(0.25)
-            local done = takeQuest(best.m, best.i, n.Position)
-            if done then ST.questTry = 0 else ST.questTry += 1 end
-            vlog("quête " .. best.m.Name .. " -> " .. tostring(done))
-        end
-    end
-    task.wait(math.min(3, 0.8 + ST.questTry * 0.4))
-    ST.questBusy = false
-end)
-
--- ---------------------------------------------------------------- esp
-local ESPF = Instance.new("Folder")
-ESPF.Name = "VL2_ESP"
-ESPF.Parent = PG
-
-job("esp", 0.7, function()
-    for _, c in next, ESPF:GetChildren() do c:Destroy() end
-    if not CFG.esp then return end
-    for _, e in ipairs(MOBS) do
-        local bb = Instance.new("BillboardGui")
-        bb.Size = UDim2.fromOffset(170, 28)
-        bb.AlwaysOnTop = true
-        bb.StudsOffset = Vector3.new(0, 3, 0)
-        bb.Adornee = e.n
-        bb.Parent = ESPF
-        local tl = Instance.new("TextLabel")
-        tl.Size = UDim2.fromScale(1, 1)
-        tl.BackgroundTransparency = 1
-        tl.Font = Enum.Font.GothamBold
-        tl.TextSize = 12
-        tl.TextColor3 = Color3.fromRGB(120, 200, 255)
-        tl.TextStrokeTransparency = 0
-        tl.Text = string.format("%s [%d]", e.m.Name, math.floor(e.h.Health))
-        tl.Parent = bb
-    end
-end)
-
--- ---------------------------------------------------------------- mouvement
-local flyBody
-Run.RenderStepped:Connect(function()
-    if not ST.live then return end
-    if not CFG.fly then
-        if flyBody then
-            flyBody:Destroy(); flyBody = nil
-            if HUM then HUM.PlatformStand = false end
-        end
-        return
-    end
-    if not HRP or not HUM then return end
-    if not flyBody then
-        flyBody = Instance.new("BodyVelocity")
-        flyBody.MaxForce = Vector3.new(1e5, 1e5, 1e5)
-        flyBody.Parent = HRP
-        HUM.PlatformStand = true
-    end
-    local cam = WS.CurrentCamera
-    local dir = Vector3.zero
-    if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
-    if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
-    if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
-    if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
-    if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
-    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
-    flyBody.Velocity = dir.Magnitude > 0 and dir.Unit * CFG.flySpeed or Vector3.zero
-end)
-
-job("speed", 0.4, function()
-    if HUM and not CFG.fly then HUM.WalkSpeed = CFG.speed end
-end)
-
--- ---------------------------------------------------------------- ui
-local GUI
-
-local function new(cls, parent, props)
-    local o = Instance.new(cls)
-    if props then for k, v in next, props do pcall(function() o[k] = v end) end end
-    if parent then o.Parent = parent end
-    return o
+-- ================================================================ diag
+function selfTest()
+    local L = {}
+    local function add(t, okk) L[#L + 1] = (okk and "[OK] " or "[KO] ") .. t end
+    local nAtk = 0
+    for _ in next, ATK do nAtk += 1 end
+    add("UI", UIREFS.status ~= nil)
+    add("personnage", root() ~= nil)
+    add("remotes attaque : " .. nAtk, nAtk > 0)
+    add("args capturés", ATK_ARGS ~= nil)
+    add("QuestTake", QTAKE ~= nil)
+    add("NPC de quête : " .. #qList(), #qList() > 0)
+    add("mobs de quête : " .. #questMobs(), true)
+    add("armes : " .. #weapons(), #weapons() > 0)
+    add("niveau : " .. tostring(level()), true)
+    pcall(refresh)
+    add("cache : " .. #MOBS, #MOBS > 0)
+    add("kills actifs : " .. killCount(), true)
+    for k, v in next, ERRS do L[#L + 1] = "[ERR] " .. k .. " x" .. v end
+    if UIREFS.out then pcall(function() UIREFS.out.Text = table.concat(L, "\n") end) end
+    for _, l in ipairs(L) do print("[TEST] " .. l) end
 end
+
+function repairAll()
+    ERRS = {}; SKIP = {}; KILLING = {}; TRACK = {}
+    LOCK = nil; BUSY = false; QUEST_BUSY = false
+    if PLR.Character then pcall(bind, PLR.Character) end
+    local n = discover()
+    pcall(refresh)
+    log("réparé — remotes " .. n .. ", cache " .. #MOBS)
+end
+
+-- ================================================================ interface
+local GUI
 
 local function buildUI()
     GUI = Instance.new("ScreenGui")
@@ -734,7 +529,7 @@ local function buildUI()
 
     local main = new("Frame", GUI, {
         Size = UDim2.fromOffset(470, 360), Position = UDim2.new(0.5, -235, 0.5, -180),
-        BackgroundColor3 = Color3.fromRGB(11, 16, 24), BorderSizePixel = 0,
+        BackgroundColor3 = Color3.fromRGB(11, 16, 24), BorderSizePixel = 0, Active = true, Draggable = true,
     })
     new("UICorner", main, { CornerRadius = UDim.new(0, 10) })
     new("UIStroke", main, { Color = Color3.fromRGB(40, 90, 150), Thickness = 1 })
@@ -746,8 +541,14 @@ local function buildUI()
     new("TextLabel", top, {
         Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
         TextSize = 13, TextColor3 = Color3.fromRGB(90, 170, 255),
-        Text = "  WEAK LEGACY 2  •  " .. VERSION, TextXAlignment = Enum.TextXAlignment.Left,
+        Text = "  WEAK LEGACY 2  •  v25", TextXAlignment = Enum.TextXAlignment.Left,
     })
+
+    local toggles = {}
+    local function repaintAll()
+        for _, f in next, toggles do pcall(f) end
+    end
+
     local stop = new("TextButton", top, {
         Size = UDim2.fromOffset(52, 24), Position = UDim2.new(1, -108, 0, 5),
         BackgroundColor3 = Color3.fromRGB(120, 40, 40), BorderSizePixel = 0,
@@ -755,13 +556,12 @@ local function buildUI()
     })
     new("UICorner", stop, { CornerRadius = UDim.new(0, 5) })
     stop.MouseButton1Click:Connect(function()
-        for _, k in ipairs({ "farm", "aura", "autoQuest", "fly", "equip", "swap", "skills" }) do
-            CFG[k] = false
-            repaint(k)
-        end
-        LOCK = nil; ST.target = nil; save()
+        for _, k in ipairs({ "farm", "aura", "autoQuest", "fly", "equip", "swap", "skills" }) do CFG[k] = false end
+        LOCK = nil; KILLING = {}
+        repaintAll(); save()
         log("arrêt")
     end)
+
     local close = new("TextButton", top, {
         Size = UDim2.fromOffset(34, 34), Position = UDim2.new(1, -36, 0, 0),
         BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 16,
@@ -826,7 +626,7 @@ local function buildUI()
             btn.BackgroundColor3 = on and Color3.fromRGB(30, 110, 200) or Color3.fromRGB(40, 52, 68)
             btn.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 165, 185)
         end
-        REPAINT[key] = paint
+        toggles[key] = paint
         btn.MouseButton1Click:Connect(function()
             CFG[key] = not CFG[key]
             paint(); save()
@@ -953,7 +753,7 @@ local function buildUI()
 
     local pd = page("Diag")
     UIREFS.out = new("TextLabel", pd, {
-        Size = UDim2.new(1, 0, 0, 250), BackgroundTransparency = 1, Font = Enum.Font.Code,
+        Size = UDim2.new(1, 0, 0, 230), BackgroundTransparency = 1, Font = Enum.Font.Code,
         TextSize = 11, TextColor3 = Color3.fromRGB(180, 200, 225), Text = "",
         TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
     })
@@ -967,89 +767,240 @@ local function buildUI()
         b.MouseButton1Click:Connect(function() task.spawn(function() pcall(fn) end) end)
     end
     diagBtn("AUTO-TEST", selfTest)
-    diagBtn("SONDER LES REMOTES", function() NET.profile = nil; probe() end)
-    diagBtn("RÉPARER", function() repair() end)
+    diagBtn("RÉPARER", function() repairAll(); repaintAll() end)
 
     show("Farm")
     GUI.Enabled = true
 end
 
--- ---------------------------------------------------------------- diag + repair
-function selfTest()
-    local L = {}
-    local function add(t, okk) L[#L + 1] = (okk and "[OK] " or "[KO] ") .. t end
-    add("UI", GUI ~= nil)
-    add("personnage", HRP ~= nil)
-    add("Humanoid", HUM ~= nil)
-    add("remotes attaque : " .. #NET.attack, #NET.attack > 0)
-    add("profil attaque", NET.profile ~= nil)
-    add("NPC quête : " .. #qList(), #qList() > 0)
-    add("mobs de quête : " .. #questMobs(), true)
-    add("armes : " .. #weapons(), #weapons() > 0)
-    add("niveau : " .. tostring(level()), true)
-    add("EMA dégâts : " .. string.format("%.4f", DMG.ema), true)
-    add("kills " .. ST.kills .. " coups " .. ST.hits .. " corr " .. ST.fixes, true)
-    add("mobs en cache : " .. #MOBS, #MOBS > 0)
-    for k, v in next, ERR do L[#L + 1] = "[ERR] " .. k .. " x" .. v end
-    if UIREFS.out then pcall(function() UIREFS.out.Text = table.concat(L, "\n") end) end
-    for _, l in ipairs(L) do print("[TEST] " .. l) end
+local okUI, errUI = pcall(buildUI)
+if not okUI then
+    local fb = Instance.new("ScreenGui")
+    fb.ResetOnSpawn = false
+    fb.Parent = PG
+    UIREFS.status = new("TextLabel", fb, {
+        Size = UDim2.fromOffset(620, 200), Position = UDim2.fromOffset(40, 40),
+        BackgroundColor3 = Color3.fromRGB(11, 16, 24), BorderSizePixel = 0,
+        TextWrapped = true, Font = Enum.Font.Code, TextSize = 12,
+        TextColor3 = Color3.fromRGB(255, 150, 150), Text = "UI KO : " .. tostring(errUI),
+    })
+    warn("[VL2] UI KO : " .. tostring(errUI))
 end
 
-function repair()
-    ERR = {}
-    SKIP = {}
-    ACTIVE = {}
-    NET.profile = nil
-    LOCK = nil
-    if PLR.Character then bind(PLR.Character) end
-    discover()
-    for k, v in next, CFG do if type(v) == "boolean" then repaint(k) end end
-    collect()
-    log("réparé — remotes " .. #NET.attack .. ", cache " .. #MOBS)
-end
+-- ================================================================ rendu
+Run.RenderStepped:Connect(function()
+    if not ST.live then return end
+    local hrp = HRP
+    if not hrp or not hrp.Parent then return end
+    if CFG.noclip then
+        for _, p in ipairs(NOPARTS) do
+            if p.Parent and p.CanCollide then p.CanCollide = false end
+        end
+    end
+    if LOCK and not CFG.fly then
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.CFrame = CFrame.new(LOCK, hrp.CFrame.LookVector)
+    end
+end)
 
--- ---------------------------------------------------------------- superviseur
-job("labels", 1.2, function()
+local flyBody
+Run.RenderStepped:Connect(function()
+    if not ST.live then return end
+    if not CFG.fly then
+        if flyBody then
+            pcall(function() flyBody:Destroy() end)
+            flyBody = nil
+            if HUM and HUM.Parent then HUM.PlatformStand = false end
+        end
+        return
+    end
+    local hrp, h = HRP, HUM
+    if not hrp or not hrp.Parent or not h or not h.Parent then return end
+    if not flyBody or not flyBody.Parent then
+        flyBody = Instance.new("BodyVelocity")
+        flyBody.MaxForce = Vector3.new(1e5, 1e5, 1e5)
+        flyBody.Parent = hrp
+        h.PlatformStand = true
+    end
+    local cam = WS.CurrentCamera
+    local dir = Vector3.zero
+    if UIS:IsKeyDown(Enum.KeyCode.W) then dir += cam.CFrame.LookVector end
+    if UIS:IsKeyDown(Enum.KeyCode.S) then dir -= cam.CFrame.LookVector end
+    if UIS:IsKeyDown(Enum.KeyCode.A) then dir -= cam.CFrame.RightVector end
+    if UIS:IsKeyDown(Enum.KeyCode.D) then dir += cam.CFrame.RightVector end
+    if UIS:IsKeyDown(Enum.KeyCode.Space) then dir += Vector3.yAxis end
+    if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then dir -= Vector3.yAxis end
+    flyBody.Velocity = dir.Magnitude > 0 and dir.Unit * CFG.flySpeed or Vector3.zero
+end)
+
+-- ================================================================ boucles
+safeLoop("scan", fixed(0.45), function()
+    if CFG.farm or CFG.aura or CFG.esp then refresh() end
+end)
+
+safeLoop("farm", function() return CFG.atkRate end, function()
+    if not CFG.farm or BUSY then return end
+    local hrp, h = root(), hum()
+    if not hrp or not h or h.Health <= 0 then return end
+
+    local pick
+    for _, e in ipairs(MOBS) do
+        if alive(e) and not KILLING[e.m] and not skipped(e.m) then pick = e break end
+    end
+    if not pick then LOCK = nil return end
+
+    local stand = standPos(pick.n)
+    if (hrp.Position - stand).Magnitude > 10 then
+        BUSY = true
+        pcall(tp, stand)
+        BUSY = false
+        if not alive(pick) then return end   -- cible morte pendant le TP
+        stand = standPos(pick.n)
+    end
+    LOCK = stand
+    face(pick.n.Position)
+    burst(pick.m)
+    if pct(pick.m, pick.h) >= CFG.killPct then killMob(pick.m, pick.h) end
+end)
+
+safeLoop("aura", fixed(0.15), function()
+    if not CFG.aura then return end
+    for _, e in ipairs(MOBS) do
+        if alive(e) and e.d <= CFG.auraRadius and not skipped(e.m) then
+            attack(e.m)
+            if pct(e.m, e.h) >= CFG.killPct then killMob(e.m, e.h) end
+        end
+    end
+end)
+
+local swapIdx, lastSwap, lastSkill = 1, 0, 0
+safeLoop("arme", fixed(0.4), function()
+    local c, h = chr(), hum()
+    if not c or not h then return end
+    local held = c:FindFirstChildOfClass("Tool")
+    local list = weapons()
+    if CFG.swap and #list >= 2 then
+        if os.clock() - lastSwap > CFG.swapDelay then
+            lastSwap = os.clock()
+            swapIdx = swapIdx % 2 + 1
+            equipTool(list[swapIdx])
+        end
+    elseif CFG.equip and not held and #list > 0 then
+        equipTool(list[1])
+    end
+    if CFG.skills and held and os.clock() - lastSkill > CFG.skillRate then
+        lastSkill = os.clock()
+        for _, k in ipairs(SKILL_KEYS) do
+            pcall(function()
+                VIM:SendKeyEvent(true, k, false, game)
+                VIM:SendKeyEvent(false, k, false, game)
+            end)
+        end
+    end
+end)
+
+safeLoop("quete", fixed(1), function()
+    if not CFG.autoQuest or QUEST_BUSY then return end
+    if qActive() then
+        if #questMobs() > 0 then return end
+        QUEST_BUSY = true
+        if QQUIT then pcall(function() QQUIT:FireServer() end) end
+        task.wait(0.6)
+        QUEST_BUSY = false
+        return
+    end
+    QUEST_BUSY = true
+    local lvl, list = level(), qList()
+    local best
+    for i = #list, 1, -1 do
+        local e = list[i]
+        local slot = e.boss and (e.i + 12) or e.i
+        if (BR[math.min(slot, #BR)] or 2000) <= lvl then best = e break end
+    end
+    if best and best.m.Parent then
+        local n = node(best.m) or best.m:FindFirstChildWhichIsA("BasePart")
+        if n then
+            local dest = n.Position + Vector3.new(0, 3, 0)
+            pcall(tp, dest)
+            for _ = 1, 8 do
+                Run.RenderStepped:Wait()
+                local hrp = root()
+                if hrp and (hrp.Position - dest).Magnitude > 8 then hrp.CFrame = CFrame.new(dest) end
+            end
+            face(n.Position)
+            for _, d in next, best.m:GetDescendants() do
+                if d:IsA("ProximityPrompt") then pcall(function() fireproximityprompt(d) end)
+                elseif d:IsA("ClickDetector") then pcall(function() fireclickdetector(d) end) end
+            end
+            task.wait(0.25)
+            vlog("quête " .. best.m.Name .. " -> " .. tostring(takeQuest(best.m, best.i, n.Position)))
+        end
+    end
+    task.wait(0.8)
+    QUEST_BUSY = false
+end)
+
+safeLoop("vitesse", fixed(0.4), function()
+    local h = hum()
+    if h and not CFG.fly then h.WalkSpeed = CFG.speed end
+end)
+
+local ESPF = Instance.new("Folder")
+ESPF.Name = "VL2_ESP"
+ESPF.Parent = PG
+
+safeLoop("esp", fixed(0.7), function()
+    for _, c in next, ESPF:GetChildren() do c:Destroy() end
+    if not CFG.esp then return end
+    for _, e in ipairs(MOBS) do
+        if alive(e) then
+            local bb = new("BillboardGui", ESPF, {
+                Size = UDim2.fromOffset(170, 28), AlwaysOnTop = true,
+                StudsOffset = Vector3.new(0, 3, 0), Adornee = e.n,
+            })
+            new("TextLabel", bb, {
+                Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold,
+                TextSize = 12, TextColor3 = Color3.fromRGB(120, 200, 255), TextStrokeTransparency = 0,
+                Text = string.format("%s [%d]", e.m.Name, math.floor(e.h.Health)),
+            })
+        end
+    end
+end)
+
+safeLoop("labels", fixed(1.5), function()
     if UIREFS.lvl then UIREFS.lvl.Text = "niveau : " .. tostring(level()) end
     if UIREFS.qm then UIREFS.qm.Text = "mobs de quête : " .. #questMobs() end
     if UIREFS.wlbl then
         local names = {}
         for i, t in ipairs(weapons()) do
             if i > 4 then break end
-            names[#names + 1] = (t.Parent == CHAR and "★ " or "  ") .. t.Name
+            names[#names + 1] = ((CHAR and t.Parent == CHAR) and "★ " or "  ") .. t.Name
         end
         UIREFS.wlbl.Text = "armes :\n" .. (#names > 0 and table.concat(names, "\n") or "aucune")
     end
 end)
 
-job("watch", 1, function()
-    if not HRP and PLR.Character then bind(PLR.Character) end
-    if #NET.attack == 0 then discover() end
-end)
-
--- ---------------------------------------------------------------- driver
-local FRAME_BUDGET = 4
-Run.Heartbeat:Connect(function()
-    if not ST.live then return end
+-- purge mémoire
+safeLoop("purge", fixed(10), function()
     local now = os.clock()
-    local spent = 0
-    for _, n in ipairs(ORDER) do
-        local j = JOBS[n]
-        if j and now >= j.nextAt then
-            j.nextAt = now + j.period
-            guard(n, j.fn)
-            spent += 1
-            if spent >= FRAME_BUDGET then break end
-        end
+    for m, t in next, SKIP do
+        if now > t or not m.Parent then SKIP[m] = nil end
+    end
+    for m in next, TRACK do
+        if not m.Parent then TRACK[m] = nil end
+    end
+    for m in next, KILLING do
+        if not m.Parent then KILLING[m] = nil end
     end
 end)
 
--- ---------------------------------------------------------------- api
+-- ================================================================ sortie
 local function unload()
     ST.live = false
-    if HUM then pcall(function() HUM.WalkSpeed = 16; HUM.PlatformStand = false end) end
+    local h = hum()
+    if h then pcall(function() h.WalkSpeed = 16; h.PlatformStand = false end) end
     if GUI then GUI:Destroy() end
-    ESPF:Destroy()
+    pcall(function() ESPF:Destroy() end)
     log("déchargé")
 end
 
@@ -1060,10 +1011,9 @@ UIS.InputBegan:Connect(function(i, g)
        and UIS:IsKeyDown(Enum.KeyCode.LeftAlt) then unload() end
 end)
 
-local ok, err = pcall(buildUI)
-if not ok then warn("[VL2] UI KO : " .. tostring(err)) end
+pcall(refresh)
+_G.VL2 = { CFG = CFG, ST = ST, api = { test = selfTest, repair = repairAll, unload = unload } }
 
-discover()
-collect()
-_G.VL2 = { CFG = CFG, ST = ST, NET = NET, api = { test = selfTest, probe = probe, repair = repair, unload = unload } }
-log("war machine " .. VERSION .. " — remotes " .. #NET.attack .. ", mobs " .. #MOBS)
+local nAtk = 0
+for _ in next, ATK do nAtk += 1 end
+log("hub v25 prêt — remotes " .. nAtk .. ", mobs " .. #MOBS)
