@@ -1,8 +1,10 @@
 --[[ ============================================================
-     WL2 Hub v40 - Potassium - serveur prive solo
+     WL2 Hub v41 - Potassium - serveur prive solo
      Mesure : 12 studs reels, 0.33 s, diagonale 70 dgt.
      RightShift : afficher / masquer.  X : fermer.
      ============================================================ ]]
+
+local PLACE = 18337464872
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -164,6 +166,16 @@ local function keep(d, out, all)
     return false
 end
 
+-- chemin principal : identique a celui du dumper
+local function scanDeep(out, all)
+    local ok, list = pcall(function() return workspace:GetDescendants() end)
+    if not ok then return end
+    for _, d in ipairs(list) do
+        if d:IsA("Model") then keep(d, out, all) end
+    end
+end
+
+-- secours : parcours par dossiers
 local function scanWalk(out, all)
     local function walk(inst, depth)
         if depth > 6 then return end
@@ -180,18 +192,14 @@ local function scanWalk(out, all)
     walk(workspace, 0)
 end
 
-local function scanDeep(out, all)
-    local ok, list = pcall(function() return workspace:GetDescendants() end)
-    if not ok then return end
-    for _, d in ipairs(list) do
-        if d:IsA("Model") then keep(d, out, all) end
-    end
-end
-
-local function scan()
+local lastScan = 0
+local function scan(force)
+    local now = os.clock()
+    if not force and now - lastScan < 0.9 then return end
+    lastScan = now
     local out, all = {}, {}
-    pcall(scanWalk, out, all)
-    if #all == 0 then pcall(scanDeep, out, all) end
+    pcall(scanDeep, out, all)
+    if #all == 0 then pcall(scanWalk, out, all) end
     ALL, MOBS = all, out
     DIAG.scans += 1
     DIAG.mobs = #all
@@ -345,30 +353,38 @@ RunService.RenderStepped:Connect(function()
 end)
 
 -- ---------------- attaque ----------------
-local function tool()
+local function held()
     local c = LP.Character
-    if c then
-        for _, d in ipairs(c:GetChildren()) do
-            if d:IsA("Tool") then CFG.weapon = d.Name; return d, d.Name end
-        end
+    if not c then return nil end
+    for _, d in ipairs(c:GetChildren()) do
+        if d:IsA("Tool") then return d end
     end
+    return nil
+end
+
+local function equip()
+    local t = held()
+    if t then return t end
     local bp = LP:FindFirstChild("Backpack")
-    if bp then
-        for _, d in ipairs(bp:GetChildren()) do
-            if d:IsA("Tool") then
-                CFG.weapon = d.Name
-                local _, h = char()
-                if h then pcall(function() h:EquipTool(d) end) end
-                return d, d.Name
+    local _, h = char()
+    if not bp or not h then return nil end
+    for _, d in ipairs(bp:GetChildren()) do
+        if d:IsA("Tool") then
+            CFG.weapon = d.Name
+            pcall(function() h:EquipTool(d) end)
+            for _ = 1, 6 do
+                task.wait(0.05)
+                if d.Parent == LP.Character then return d end
             end
         end
     end
-    return nil, CFG.weapon
+    return nil
 end
 
 local function swing()
     if not Attack then return false end
-    local obj, name = tool()
+    local obj = equip()
+    local name = obj and obj.Name or CFG.weapon
     local ok = pcall(function() Attack:FireServer("M1", name, false) end)
     if not ok then ok = pcall(function() Attack:FireServer("M1", name) end) end
     if not ok then ok = pcall(function() Attack:FireServer("M1") end) end
@@ -491,7 +507,7 @@ task.spawn(function()
                     end
                 end
                 if not cur then
-                    scan()
+                    scan(true)
                     local q = pick()
                     if q then
                         if takeQuest(q.name) then sticky = nil end
@@ -1006,16 +1022,16 @@ do
     box.LayoutOrder = 1
     box.Parent = c2
     Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
-    box.FocusLost:Connect(function() CFG.filter = box.Text; save(); scan() end)
+    box.FocusLost:Connect(function() CFG.filter = box.Text; save(); scan(true) end)
 
     button(c2, "Forcer un scan", function()
-        scan()
+        scan(true)
         note("mobs trouves : " .. #ALL)
     end, 2)
 
     button(c2, "Test complet", function()
         task.spawn(function()
-            scan()
+            scan(true)
             if #MOBS == 0 then note("test : aucun mob trouve (" .. #ALL .. " vus)"); return end
             local r = root()
             if not r then note("test : pas de personnage"); return end
@@ -1075,7 +1091,7 @@ do
         if shown >= 40 then break end
         shown += 1
         local b = button(list, q.name .. "  ·  niv " .. q.lvl .. "  ·  " .. q.target, function()
-            scan()
+            scan(true)
             local okq = takeQuest(q.name)
             note("quete " .. q.name .. " : " .. (okq and "prise" or "refusee"))
         end, shown)
@@ -1133,7 +1149,8 @@ end
 do
     local p = PAGES.info
     local c = card(p, "REQUETES")
-    local rq = label(c, "—", TXT, 1)
+    local pl = label(c, "place : " .. tostring(game.PlaceId), TXT, 1)
+    local rq = label(c, "—", TXT, 2)
 
     local c0 = card(p, "ETAT")
     local lv = label(c0, "niveau : —", TXT, 1)
@@ -1150,6 +1167,10 @@ do
         while alive() do
             task.wait(0.5)
             pcall(function()
+                local bon = game.PlaceId == PLACE
+                pl.Text = bon and "place : correcte" or ("mauvais jeu : " .. tostring(game.PlaceId))
+                pl.TextColor3 = bon and GOOD or BAD
+
                 local bad = {}
                 if DIAG.atk ~= "ok" then bad[#bad + 1] = "attack" end
                 if DIAG.tp ~= "ok" then bad[#bad + 1] = "tp" end
@@ -1243,7 +1264,7 @@ end)
 task.spawn(function()
     apply()
     task.wait(1)
-    scan()
+    scan(true)
     if CFG.repeatQuest and RepeatQuest then
         task.wait(1)
         pcall(function() RepeatQuest:FireServer(true) end)
