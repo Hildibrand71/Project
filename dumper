@@ -1,55 +1,33 @@
--- ============================================================
---  WL2 SONDE v6 — pin du JOUEUR sur le mob / insta kill / TPNPC
--- ============================================================
-local VERSION = "6"
-print("=== WL2 SONDE v" .. VERSION .. " ===")
+-- SONDE CIBLEE v7 — pin du joueur / insta kill / TPNPC
+local VERSION = "7 CIBLEE"
+print("=== " .. VERSION .. " ===")
 
 local Players = game:GetService("Players")
-local LP      = Players.LocalPlayer
-local SG      = game:GetService("StarterGui")
-local RS      = game:GetService("ReplicatedStorage")
+local LP = Players.LocalPlayer
+local SG = game:GetService("StarterGui")
+local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
-local LOG = "wl2_sonde_v6.txt"
-local BUF, LINES, n = {}, {}, 0
+local BUF, LINES = {}, {}
 local label, scroll
 
-local function notify(t, txt)
-    pcall(function()
-        SG:SetCore("SendNotification", { Title = t, Text = txt, Duration = 6 })
-    end)
+local function notify(t, x)
+    pcall(function() SG:SetCore("SendNotification", { Title = t, Text = x, Duration = 6 }) end)
 end
 
-local F, SRC = {}, {}
-local function resolve(name)
+local F = {}
+for _, k in ipairs({"writefile","hookmetamethod","getrawmetatable","getnamecallmethod","setreadonly",
+                    "isnetworkowner","newcclosure","setclipboard"}) do
     local ok, g = pcall(function() return getgenv() end)
-    if ok and type(g) == "table" and type(rawget(g, name)) == "function" then
-        return rawget(g, name), "getgenv"
-    end
-    if type(rawget(_G, name)) == "function" then return rawget(_G, name), "_G" end
-    local ok2, env = pcall(function() return getfenv() end)
-    if ok2 and type(env) == "table" and type(rawget(env, name)) == "function" then
-        return rawget(env, name), "getfenv"
-    end
-    return nil, nil
+    if ok and type(g) == "table" and type(rawget(g, k)) == "function" then F[k] = rawget(g, k) end
 end
-for _, k in ipairs({"writefile","getconstants","getnilinstances","hookmetamethod","getrawmetatable",
-                    "getnamecallmethod","setreadonly","getconnections","isnetworkowner",
-                    "newcclosure","setclipboard","identifyexecutor"}) do
-    local fn, src = resolve(k)
-    F[k] = fn
-    SRC[k] = src
-end
-local function has(k) return F[k] ~= nil end
-local canWrite = has("writefile")
-local function flush()
-    if canWrite then pcall(F.writefile, LOG, table.concat(BUF, "\n")) end
-end
+local canWrite = F.writefile ~= nil
+local function flush() if canWrite then pcall(F.writefile, "wl2_sonde_v7.txt", table.concat(BUF, "\n")) end end
 
 local function say(...)
-    local parts = {}
-    for i = 1, select("#", ...) do parts[i] = tostring((select(i, ...))) end
-    local line = table.concat(parts, " ")
+    local p = {}
+    for i = 1, select("#", ...) do p[i] = tostring((select(i, ...))) end
+    local line = table.concat(p, " ")
     BUF[#BUF+1] = line
     LINES[#LINES+1] = line
     if label then
@@ -61,17 +39,13 @@ local function say(...)
         end
     end
     print(line)
-    n = n + 1
-    if n % 25 == 0 then flush() ; task.wait() end
+    if #BUF % 25 == 0 then flush() ; task.wait() end
 end
-
 local function head(t) say(("\n===== %s ====="):format(t)) end
-local function S(name, fn)
-    head(name)
-    local s = os.clock()
+local function S(nm, fn)
+    head(nm)
     local ok, err = pcall(fn)
     if not ok then say("!! ERREUR : " .. tostring(err)) end
-    say(("-- %s %.2fs --"):format(name, os.clock() - s))
     flush()
 end
 local function getHRP()
@@ -79,129 +53,75 @@ local function getHRP()
     return c and c:FindFirstChild("HumanoidRootPart")
 end
 
-local okUI = pcall(function()
+pcall(function()
     local pg = LP:WaitForChild("PlayerGui", 10)
-    assert(pg, "PlayerGui indisponible")
+    assert(pg)
     local sg = Instance.new("ScreenGui")
-    sg.Name = "WL2Sonde"
-    sg.ResetOnSpawn = false
-    sg.DisplayOrder = 100000
-    sg.IgnoreGuiInset = true
-    sg.Parent = pg
+    sg.Name = "WL2Sonde7" ; sg.ResetOnSpawn = false ; sg.DisplayOrder = 100000
+    sg.IgnoreGuiInset = true ; sg.Parent = pg
     local panel = Instance.new("Frame")
-    panel.Size = UDim2.new(0, 500, 0, 360)
-    panel.Position = UDim2.new(0, 10, 0, 10)
-    panel.BackgroundColor3 = Color3.fromRGB(14, 16, 22)
-    panel.BackgroundTransparency = 0.06
-    panel.BorderSizePixel = 0
-    panel.Parent = sg
+    panel.Size = UDim2.new(0, 480, 0, 320) ; panel.Position = UDim2.new(0, 10, 0, 10)
+    panel.BackgroundColor3 = Color3.fromRGB(14, 16, 22) ; panel.BackgroundTransparency = 0.06
+    panel.BorderSizePixel = 0 ; panel.Parent = sg
     local cn = Instance.new("UICorner") cn.CornerRadius = UDim.new(0, 8) cn.Parent = panel
-    local stk = Instance.new("UIStroke") stk.Color = Color3.fromRGB(60, 120, 220) stk.Parent = panel
     local bar = Instance.new("Frame")
-    bar.Size = UDim2.new(1, 0, 0, 26)
-    bar.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
-    bar.BorderSizePixel = 0
-    bar.Parent = panel
-    local bc = Instance.new("UICorner") bc.CornerRadius = UDim.new(0, 8) bc.Parent = bar
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -86, 1, 0)
-    title.Position = UDim2.new(0, 8, 0, 0)
-    title.BackgroundTransparency = 1
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 12
-    title.TextColor3 = Color3.fromRGB(190, 210, 255)
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Text = "WL2 SONDE v" .. VERSION
-    title.Parent = bar
-    local function btn(txt, x, cb)
-        local b = Instance.new("TextButton")
-        b.Size = UDim2.new(0, 34, 0, 18)
-        b.Position = UDim2.new(1, x, 0, 4)
-        b.BackgroundColor3 = Color3.fromRGB(40, 48, 64)
-        b.BorderSizePixel = 0
-        b.Font = Enum.Font.GothamBold
-        b.TextSize = 11
-        b.TextColor3 = Color3.fromRGB(220, 230, 255)
-        b.Text = txt
-        b.Parent = bar
-        local c2 = Instance.new("UICorner") c2.CornerRadius = UDim.new(0, 4) c2.Parent = b
-        b.MouseButton1Click:Connect(cb)
-    end
-    btn("cop", -76, function()
-        if has("setclipboard") then
-            pcall(F.setclipboard, table.concat(BUF, "\n"))
-            notify("Sonde", "rapport copie")
-        else
-            notify("Sonde", "setclipboard indisponible")
-        end
+    bar.Size = UDim2.new(1, 0, 0, 26) ; bar.BackgroundColor3 = Color3.fromRGB(24, 28, 38)
+    bar.BorderSizePixel = 0 ; bar.Parent = panel
+    local t = Instance.new("TextLabel")
+    t.Size = UDim2.new(1, -40, 1, 0) ; t.Position = UDim2.new(0, 8, 0, 0)
+    t.BackgroundTransparency = 1 ; t.Font = Enum.Font.GothamBold ; t.TextSize = 12
+    t.TextColor3 = Color3.fromRGB(190, 210, 255) ; t.TextXAlignment = Enum.TextXAlignment.Left
+    t.Text = VERSION ; t.Parent = bar
+    local b = Instance.new("TextButton")
+    b.Size = UDim2.new(0, 30, 0, 18) ; b.Position = UDim2.new(1, -34, 0, 4)
+    b.BackgroundColor3 = Color3.fromRGB(40, 48, 64) ; b.BorderSizePixel = 0
+    b.Font = Enum.Font.GothamBold ; b.TextSize = 11 ; b.TextColor3 = Color3.fromRGB(220, 230, 255)
+    b.Text = "cop" ; b.Parent = bar
+    local c3 = Instance.new("UICorner") c3.CornerRadius = UDim.new(0, 4) c3.Parent = b
+    b.MouseButton1Click:Connect(function()
+        if F.setclipboard then pcall(F.setclipboard, table.concat(BUF, "\n")) notify("Sonde", "copie") end
     end)
-    btn("X", -38, function() sg:Destroy() end)
     scroll = Instance.new("ScrollingFrame")
-    scroll.Size = UDim2.new(1, -12, 1, -34)
-    scroll.Position = UDim2.new(0, 6, 0, 30)
-    scroll.BackgroundTransparency = 1
-    scroll.BorderSizePixel = 0
-    scroll.ScrollBarThickness = 5
-    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-    scroll.Parent = panel
+    scroll.Size = UDim2.new(1, -12, 1, -34) ; scroll.Position = UDim2.new(0, 6, 0, 30)
+    scroll.BackgroundTransparency = 1 ; scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 5 ; scroll.CanvasSize = UDim2.new(0, 0, 0, 0) ; scroll.Parent = panel
     label = Instance.new("TextLabel")
-    label.Size = UDim2.new(1, 0, 0, 0)
-    label.AutomaticSize = Enum.AutomaticSize.Y
-    label.BackgroundTransparency = 1
-    label.Font = Enum.Font.Code
-    label.TextSize = 12
-    label.TextWrapped = true
-    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Size = UDim2.new(1, 0, 0, 0) ; label.AutomaticSize = Enum.AutomaticSize.Y
+    label.BackgroundTransparency = 1 ; label.Font = Enum.Font.Code ; label.TextSize = 12
+    label.TextWrapped = true ; label.TextXAlignment = Enum.TextXAlignment.Left
     label.TextYAlignment = Enum.TextYAlignment.Top
-    label.TextColor3 = Color3.fromRGB(215, 222, 235)
-    label.Text = ""
-    label.Parent = scroll
+    label.TextColor3 = Color3.fromRGB(215, 222, 235) ; label.Text = "" ; label.Parent = scroll
 end)
 
-notify("WL2 SONDE v" .. VERSION, okUI and "demarrage" or "panneau indisponible")
-local T0 = os.clock()
-
-local okTop, errTop = xpcall(function()
-
-say(("VERSION %s · %s"):format(VERSION, os.date("%H:%M:%S")))
-if canWrite then pcall(F.writefile, LOG, "WL2 SONDE v" .. VERSION .. "\n") end
+notify("SONDE", VERSION .. " demarrage")
 
 for _ = 1, 100 do
     if getHRP() then break end
     task.wait(0.2)
 end
-if not getHRP() then say("PAS DE PERSONNAGE") flush() return end
+if not getHRP() then say("pas de personnage") return end
 
 local ORIGIN = getHRP().CFrame
-local CHARS  = workspace:FindFirstChild("CharactersAndNPCs")
+local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
 local Events = RS:FindFirstChild("Events")
-local Remotes= RS:FindFirstChild("Remotes")
+local Remotes = RS:FindFirstChild("Remotes")
 local Attack = Remotes and Remotes:FindFirstChild("Attack")
-local TPNPC  = Events and Events:FindFirstChild("TPNPC")
 
-local function cfAt(pos) return CFrame.new(pos) * (ORIGIN - ORIGIN.Position) end
+local function cfAt(p) return CFrame.new(p) * (ORIGIN - ORIGIN.Position) end
 
--- pin du JOUEUR sur un mob
-local pinTarget, pinDist, pinOn = nil, 7, false
+local pinMob, pinDist, pinOn = nil, 7, false
 local pinConn = RunService.RenderStepped:Connect(function()
-    if not pinOn or not pinTarget or not pinTarget.Parent then return end
+    if not pinOn or not pinMob or not pinMob.Parent then return end
     local r = getHRP()
     if not r then return end
-    local ok, piv = pcall(function() return pinTarget:GetPivot() end)
-    if not ok or not piv then return end
-    r.CFrame = cfAt(piv.Position + piv.LookVector * pinDist)
-    r.AssemblyLinearVelocity = Vector3.zero
+    local ok, piv = pcall(function() return pinMob:GetPivot() end)
+    if ok and piv then
+        r.CFrame = cfAt(piv.Position + piv.LookVector * pinDist)
+        r.AssemblyLinearVelocity = Vector3.zero
+    end
 end)
 
-local function startPin(m, d)
-    pinTarget, pinDist, pinOn = m, d, true
-end
-local function stopPin()
-    pinOn = false
-    pinTarget = nil
-end
-
-local function mobsWithHP(min, max)
+local function cands(min, max)
     local out = {}
     if not CHARS then return out end
     local me = getHRP()
@@ -210,7 +130,7 @@ local function mobsWithHP(min, max)
         local h = m:FindFirstChildOfClass("Humanoid")
         local ok, piv = pcall(function() return m:GetPivot() end)
         if h and h.Health > 0 and ok and piv and m ~= LP.Character
-        and h.MaxHealth >= (min or 1) and h.MaxHealth <= (max or 999999) then
+        and h.MaxHealth >= min and h.MaxHealth <= max then
             out[#out+1] = { m = m, h = h, d = (piv.Position - me.Position).Magnitude }
         end
     end
@@ -218,23 +138,23 @@ local function mobsWithHP(min, max)
     return out
 end
 
--- ------------------------------------------------------------
-S("A. DEGATS AVEC LE JOUEUR COLLE AU MOB", function()
+-- A ------------------------------------------------------------------
+S("A. DEGATS AVEC LE JOUEUR COLLE", function()
     if not Attack then say("Attack absent") return end
-    local list = mobsWithHP(800, 20000)
-    if #list == 0 then say("aucune cible 800-20000 PV") return end
+    local list = cands(800, 60000)
+    if #list == 0 then say("aucune cible") return end
     local c = list[1]
     local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
-    local wname = tool and tool.Name or "Katana"
+    local wn = tool and tool.Name or "Katana"
     local hi = LP.PlayerGui:FindFirstChild("HitIndicator")
     local hc = hi and hi:FindFirstChild("HitCount", true)
-    say(("cible %s HP=%d · arme %s"):format(c.m.Name, c.h.MaxHealth, wname))
-    say("HitCount : " .. (hc and tostring(hc.Value) or "absent"))
+    say(("cible %s HP=%d · arme %s · HitCount %s"):format(c.m.Name, c.h.MaxHealth, wn,
+        hc and tostring(hc.Value) or "absent"))
 
     for _, d in ipairs({7, 20, 40, 60, 100}) do
         if c.h.Health <= 0 then say("  cible morte") break end
-        startPin(c.m, d)
-        task.wait(0.7)
+        pinMob, pinDist, pinOn = c.m, d, true
+        task.wait(0.8)
         local okp, piv = pcall(function() return c.m:GetPivot() end)
         local me = getHRP()
         local reel = (okp and piv and me) and ("%.0f"):format((piv.Position - me.Position).Magnitude) or "?"
@@ -242,26 +162,25 @@ S("A. DEGATS AVEC LE JOUEUR COLLE AU MOB", function()
         local b0 = hc and hc.Value or -1
         for _ = 1, 4 do
             if c.h.Health <= 0 then break end
-            pcall(function() Attack:FireServer("M1", wname, false) end)
+            pcall(function() Attack:FireServer("M1", wn, false) end)
             task.wait(0.45)
         end
-        say(("  pin %3d (reel %s) : delta %d · HitCount %s -> %s · reste %d")
+        say(("  pin %3d reel %s : delta %d · HitCount %s -> %s · reste %d")
             :format(d, reel, before - c.h.Health, tostring(b0),
                     tostring(hc and hc.Value or -1), c.h.Health))
-        stopPin()
+        pinOn = false
         task.wait(0.3)
     end
-    stopPin()
+    pinOn = false
 end)
 
--- ------------------------------------------------------------
+-- B ------------------------------------------------------------------
 S("B. MISE A MORT DES MOBS POSSEDES (10 s)", function()
-    if not has("isnetworkowner") then say("isnetworkowner absent") return end
-    say("reste sur place, recensement continu")
-    local killed, seen = 0, {}
-    local t = os.clock()
+    if not F.isnetworkowner then say("isnetworkowner absent") return end
+    say("reste sur place")
+    local killed, seen, t = 0, {}, os.clock()
     while os.clock() - t < 10 do
-        for _, e in ipairs(mobsWithHP(1, 999999)) do
+        for _, e in ipairs(cands(1, 999999)) do
             if e.d < 150 and not seen[e.m] then
                 local hrp = e.m:FindFirstChild("HumanoidRootPart")
                 if hrp then
@@ -273,95 +192,64 @@ S("B. MISE A MORT DES MOBS POSSEDES (10 s)", function()
                         task.wait(0.2)
                         local dead = e.h.Health == 0
                         if dead then killed = killed + 1 end
-                        say(("  %-26s HP %d -> %d (%s)")
-                            :format(e.m.Name, before, e.h.Health, dead and "MORT" or "RESTAURE"))
+                        say(("  %-24s %d -> %d %s"):format(e.m.Name, before, e.h.Health,
+                            dead and "MORT" or "RESTAURE"))
                     end
                 end
             end
         end
         task.wait(0.4)
     end
-    say(("mises a mort acceptees : %d"):format(killed))
+    say(("morts acceptees : %d"):format(killed))
 end)
 
--- ------------------------------------------------------------
-S("C. ATTAQUE SANS PIN A DISTANCE REELLE", function()
-    if not Attack then say("Attack absent") return end
-    local list = mobsWithHP(400, 50000)
-    if #list == 0 then say("aucune cible") return end
-    local c = list[1]
-    local tool = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
-    local wname = tool and tool.Name or "Katana"
-    local hi = LP.PlayerGui:FindFirstChild("HitIndicator")
-    local hc = hi and hi:FindFirstChild("HitCount", true)
-    say(("cible %s a %.0f studs (aucun pin)"):format(c.m.Name, c.d))
-    local before = c.h.Health
-    for _ = 1, 4 do
-        pcall(function() Attack:FireServer("M1", wname, false) end)
-        task.wait(0.45)
-    end
-    say(("  delta %d · HitCount %s -> %s"):format(before - c.h.Health,
-        tostring(hc and hc.Value or -1), tostring(hc and hc.Value or -1)))
-end)
-
--- ------------------------------------------------------------
-S("D. CAPTURE TPNPC — PROTOCOLE", function()
-    if not (has("hookmetamethod") and has("getrawmetatable") and has("getnamecallmethod")) then
+-- C ------------------------------------------------------------------
+S("C. CAPTURE TPNPC", function()
+    if not (F.hookmetamethod and F.getrawmetatable and F.getnamecallmethod) then
         say("outils indisponibles") return
     end
-    if not TPNPC then say("TPNPC introuvable") end
-
     local watch = {}
-    local function add(r, label)
-        if r then watch[r] = label end
-    end
-    add(TPNPC, "TPNPC")
+    local function add(r, l) if r then watch[r] = l end end
+    add(Events and Events:FindFirstChild("TPNPC"), "TPNPC")
     add(Events and Events:FindFirstChild("QuestTake"), "QuestTake")
-    add(Events and Events:FindFirstChild("MultiQuestTake"), "MultiQuestTake")
-    add(Events and Events:FindFirstChild("QuestQuit"), "QuestQuit")
     add(Events and Events:FindFirstChild("Spawn"), "Spawn")
     add(Events and Events:FindFirstChild("Run"), "Run")
-    add(Remotes and Remotes:FindFirstChild("Spawn"), "Remotes.Spawn")
     add(Remotes and Remotes:FindFirstChild("Navigation"), "Navigation")
     add(Attack, "Attack")
 
-    local captured = {}
-    local function record(self, ...)
-        local lbl = watch[self]
-        if not lbl then return end
-        local a = table.pack(...)
-        local p = {}
-        for i = 1, math.min(a.n, 6) do
-            p[i] = typeof(a[i]) == "table" and "{table}" or tostring(a[i])
-        end
-        local line = ("%s -> %s"):format(lbl, table.concat(p, " | "))
-        captured[#captured+1] = line
-        say("  [CAPTURE] " .. line)
-    end
-
     local ok, mt = pcall(F.getrawmetatable, game)
-    if not ok or not mt then say("metatable inaccessible") return end
+    if not ok or not mt or not mt.__namecall then say("hook impossible") return end
     local old = mt.__namecall
-    if not old then say("pas de __namecall") return end
     local function handler(self, ...)
         local m = F.getnamecallmethod()
-        if m == "FireServer" or m == "InvokeServer" then pcall(record, self, ...) end
+        if m == "FireServer" or m == "InvokeServer" then
+            local l = watch[self]
+            if l then
+                pcall(function()
+                    local a = table.pack(...)
+                    local p = {}
+                    for i = 1, math.min(a.n, 6) do
+                        p[i] = typeof(a[i]) == "table" and "{table}" or tostring(a[i])
+                    end
+                    say("  [CAPTURE] " .. l .. " -> " .. table.concat(p, " | "))
+                end)
+            end
+        end
         return old(self, ...)
     end
     local ok2 = pcall(function()
-        local fn = has("newcclosure") and F.newcclosure(handler) or handler
+        local fn = F.newcclosure and F.newcclosure(handler) or handler
         F.setreadonly(mt, false)
         mt.__namecall = fn
         F.setreadonly(mt, true)
     end)
     if not ok2 then say("hook refuse") return end
 
-    say("hook pose. Trois etapes annoncees :")
     say("--- ETAPE 1 : prends une quete au tableau ---")
     for i = 8, 1, -1 do say(("  %ds"):format(i)) task.wait(1) end
-    say("--- ETAPE 2 : parle a un PNJ de teleportation et clique teleporter ---")
+    say("--- ETAPE 2 : PNJ de teleportation, clique teleporter ---")
     for i = 10, 1, -1 do say(("  %ds"):format(i)) task.wait(1) end
-    say("--- ETAPE 3 : tape 3 M1 ---")
+    say("--- ETAPE 3 : 3 M1 ---")
     for i = 6, 1, -1 do say(("  %ds"):format(i)) task.wait(1) end
 
     pcall(function()
@@ -370,36 +258,20 @@ S("D. CAPTURE TPNPC — PROTOCOLE", function()
         F.setreadonly(mt, true)
     end)
     say("hook retire")
-    if #captured == 0 then say("aucune capture") end
-end)
-
-S("RETOUR ORIGINE", function()
-    stopPin()
-    local r = getHRP()
-    if r then
-        r.Anchored = true
-        r.CFrame = ORIGIN
-        task.wait(0.15)
-        r.Anchored = false
-    end
 end)
 
 pinConn:Disconnect()
-say(("\nFIN v%s — %.1fs — %s"):format(VERSION, os.clock() - T0, LOG))
-flush()
-
-end, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
-
-if not okTop then
-    say("[FATAL] " .. errTop)
-    if canWrite then pcall(F.writefile, "wl2_sonde_v6_crash.txt", errTop) end
-    notify("WL2 SONDE", "erreur fatale")
+local r = getHRP()
+if r then
+    r.Anchored = true
+    r.CFrame = ORIGIN
+    task.wait(0.15)
+    r.Anchored = false
 end
 
+say("\nFIN " .. VERSION)
 flush()
-if has("setclipboard") then
+if F.setclipboard then
     pcall(F.setclipboard, table.concat(BUF, "\n"))
-    notify("WL2 SONDE v" .. VERSION, "termine — rapport copie")
-else
-    notify("WL2 SONDE v" .. VERSION, "termine — bouton cop")
+    notify("SONDE", "termine — copie")
 end
