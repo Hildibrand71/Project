@@ -1,25 +1,21 @@
 -- ============================================================
---  WL2 DUMPER v2 — tout-en-un (scripts / data / contexte / mesures)
---  Correctifs : niveau = Data.Levels · mobs sans PrimaryPart gérés
+--  WL2 DUMPER v3 — scripts / data / contexte / mesures
+--  v3 : découpage unique, écriture par paquets, yields, arbre joueur élagué
 -- ============================================================
-local Players   = game:GetService("Players")
-local RS        = game:GetService("ReplicatedStorage")
-local RunService= game:GetService("RunService")
-local LP        = Players.LocalPlayer
-local OUT       = "WL2_dump"
+local Players    = game:GetService("Players")
+local RS         = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local LP         = Players.LocalPlayer
+local OUT        = "WL2_dump"
 
-local function say(...) print(...) end
-local function head(t) print(("\n===== %s ====="):format(t)) end
-local function ok(...) pcall(...) end
-
-local function write(name, txt)
-    if writefile then pcall(writefile, OUT .. "_" .. name .. ".txt", txt)
-    else pcall(writefile, name, txt) end
+local nSay = 0
+local function say(...)
+    print(...)
+    nSay = nSay + 1
+    if nSay % 120 == 0 then task.wait() end
 end
+local function head(t) say(("\n===== %s ====="):format(t)) end
 
--- ------------------------------------------------------------
--- NIVEAU : Data.Levels d'abord, NHUD en secours, jamais le vieux HUD
--- ------------------------------------------------------------
 local _lv, _lvAt = 1, 0
 local function level()
     if os.clock() - _lvAt < 2 then return _lv end
@@ -38,38 +34,8 @@ local function level()
         local lc = nhud and nhud:FindFirstChild("LevelCounter", true)
         if lc then n = tonumber(lc.Text:match("%d+")) end
     end
-    if not n then
-        local ls = LP:FindFirstChild("leaderstats")
-        local l = ls and ls:FindFirstChild("Level")
-        if l then n = l.Value end
-    end
     _lv, _lvAt = n or 1, os.clock()
     return _lv
-end
-
--- ------------------------------------------------------------
--- UTILITAIRES
--- ------------------------------------------------------------
-local function dumpString(inst, depth, buf, maxDepth)
-    depth = depth or 0
-    maxDepth = maxDepth or 4
-    if depth > maxDepth then return end
-    local pad = string.rep("  ", depth)
-    local line = pad .. inst.Name .. " [" .. inst.ClassName .. "]"
-    local attrs = {}
-    for k, v in pairs(inst:GetAttributes()) do
-        table.insert(attrs, "@" .. k .. " = " .. tostring(v))
-    end
-    if #attrs > 0 then line = line .. "  " .. table.concat(attrs, " ") end
-    if inst:IsA("ValueBase") then
-        local v = inst.Value
-        if typeof(v) == "CFrame" then v = tostring(v) end
-        line = line .. " = " .. tostring(v)
-    end
-    table.insert(buf, line)
-    for _, c in ipairs(inst:GetChildren()) do
-        dumpString(c, depth + 1, buf, maxDepth)
-    end
 end
 
 local function srcOf(s)
@@ -83,284 +49,298 @@ local function srcOf(s)
     return nil
 end
 
+local SKIP = { PlayerGui = true, PlayerScripts = true, Backpack = true, StarterGear = true }
+local function dumpTree(inst, depth, buf, maxD)
+    if depth > maxD then return end
+    local pad = string.rep("  ", depth)
+    local line = pad .. inst.Name .. " [" .. inst.ClassName .. "]"
+    local at = {}
+    for k, v in pairs(inst:GetAttributes()) do at[#at+1] = "@" .. k .. "=" .. tostring(v) end
+    if #at > 0 then line = line .. "  " .. table.concat(at, " ") end
+    if inst:IsA("ValueBase") then line = line .. " = " .. tostring(inst.Value) end
+    buf[#buf+1] = line
+    for _, c in ipairs(inst:GetChildren()) do
+        if not (depth == 0 and SKIP[c.Name]) then dumpTree(c, depth + 1, buf, maxD) end
+    end
+end
+
 -- ============================================================
 head("PHASE 1 — SCRIPTS")
 -- ============================================================
-local SRC, scripts, failed = {}, {}, 0
+local SRCL, scripts, failed = {}, {}, 0
 for _, inst in ipairs(game:GetDescendants()) do
-    if inst:IsA("LuaSourceContainer") then table.insert(scripts, inst) end
+    if inst:IsA("LuaSourceContainer") then scripts[#scripts+1] = inst end
 end
 say("scripts : " .. #scripts)
 
-local blob = {}
+local useAppend = type(appendfile) == "function"
+local acc, buf, flushN = "", {}, 0
+local function flush()
+    if #buf == 0 then return end
+    local chunk = table.concat(buf, "\n")
+    buf = {}
+    if useAppend then pcall(appendfile, OUT .. "_scripts.txt", chunk)
+    else acc = acc .. chunk pcall(writefile, OUT .. "_scripts.txt", acc) end
+end
+
 for i, s in ipairs(scripts) do
     local txt = srcOf(s)
     if txt then
         local path = s:GetFullName()
-        SRC[path] = txt
-        table.insert(blob, ("\n##### %s #####\n%s\n"):format(path, txt))
+        local lines = {}
+        for l in (txt .. "\n"):gmatch("(.-)\n") do lines[#lines+1] = l end
+        SRCL[path] = lines
+        buf[#buf+1] = "\n##### " .. path .. " #####"
+        for _, l in ipairs(lines) do buf[#buf+1] = l end
+        flushN = flushN + 1
+        if flushN % 40 == 0 then flush() end
     else
         failed = failed + 1
     end
-    if i % 100 == 0 then task.wait() end
+    if i % 25 == 0 then task.wait() end
 end
-say(("décompilés : %d · échecs : %d"):format(#scripts - failed, failed))
-write("scripts", table.concat(blob))
-say("écrit dans " .. OUT .. "_scripts.txt")
+flush()
+say(("décompilés : %d · échecs : %d → %s_scripts.txt"):format(#scripts - failed, failed, OUT))
 
 -- ============================================================
 head("PHASE 2 — MODULES")
 -- ============================================================
-local Items = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Items")
-local Info = Items and Items:FindFirstChild("Info")
-
-if Info then
-    for i = 1, 12 do
-        local n = "Quest Dummy " .. i
-        local e = Info:FindFirstChild(n)
-        if e then
-            local t = {}
-            for _, k in ipairs({"NeedKill","NeedLVL","MaxLVL","Reward","TargetName","QuestName","QuestNameServer","Target"}) do
-                local v = e:FindFirstChild(k)
-                if v then table.insert(t, k .. "=" .. tostring(v.Value)) end
+pcall(function()
+    local Info = RS:FindFirstChild("Modules") and RS.Modules:FindFirstChild("Items") and RS.Modules.Items:FindFirstChild("Info")
+    if Info then
+        for _, pref in ipairs({"Quest Dummy ", "Quest Boss Dummy "}) do
+            local max = pref == "Quest Dummy " and 12 or 28
+            for i = 1, max do
+                local e = Info:FindFirstChild(pref .. i)
+                if e then
+                    local t = {}
+                    for _, k in ipairs({"NeedKill","NeedLVL","MaxLVL","Reward","TargetName","QuestName","QuestNameServer","Target"}) do
+                        local v = e:FindFirstChild(k)
+                        if v then t[#t+1] = k .. "=" .. tostring(v.Value) end
+                    end
+                    say(pref .. i .. " : " .. table.concat(t, " "))
+                end
             end
-            say(n .. " : " .. table.concat(t, " "))
         end
-    end
-    for i = 1, 28 do
-        local n = "Quest Boss Dummy " .. i
-        local e = Info:FindFirstChild(n)
-        if e then
+        local it = {}
+        for _, e in ipairs(Info:GetChildren()) do
             local t = {}
-            for _, k in ipairs({"NeedKill","NeedLVL","MaxLVL","Reward","TargetName","QuestName","QuestNameServer","Target"}) do
-                local v = e:FindFirstChild(k)
-                if v then table.insert(t, k .. "=" .. tostring(v.Value)) end
+            for _, c in ipairs(e:GetChildren()) do
+                if c:IsA("ValueBase") then t[#t+1] = c.Name .. "=" .. tostring(c.Value) end
             end
-            say(n .. " : " .. table.concat(t, " "))
+            it[#it+1] = e.Name .. " : " .. table.concat(t, " ")
+        end
+        table.sort(it)
+        for _, l in ipairs(it) do say(l) end
+    end
+
+    local GC = RS:FindFirstChild("GlobalConfig")
+    if GC then
+        for _, c in ipairs(GC:GetChildren()) do
+            if c:IsA("ValueBase") then say("GlobalConfig." .. c.Name .. " = " .. tostring(c.Value)) end
         end
     end
-end
 
-if Info then
-    local itemsBuf = {}
-    for _, e in ipairs(Info:GetChildren()) do
-        local t = {}
-        for _, c in ipairs(e:GetChildren()) do
-            if c:IsA("ValueBase") then table.insert(t, c.Name .. "=" .. tostring(c.Value)) end
-        end
-        table.insert(itemsBuf, e.Name .. " : " .. table.concat(t, " "))
-    end
-    table.sort(itemsBuf)
-    for _, l in ipairs(itemsBuf) do say(l) end
-end
+    head("JOUEUR")
+    local pb = {}
+    dumpTree(LP, 0, pb, 4)
+    for _, l in ipairs(pb) do say(l) end
 
-local GC = RS:FindFirstChild("GlobalConfig")
-if GC then
-    for _, c in ipairs(GC:GetChildren()) do
-        if c:IsA("ValueBase") then say("GlobalConfig." .. c.Name .. " = " .. tostring(c.Value)) end
-    end
-end
-
-head("JOUEUR")
-local pb = {}
-dumpString(LP, 0, pb, 5)
-for _, l in ipairs(pb) do say(l) end
-
-head("UI")
-local labels = {}
-for _, g in ipairs(LP.PlayerGui:GetDescendants()) do
-    if g:IsA("TextLabel") and g.Text ~= "" then
-        local p = g.AbsolutePosition
-        table.insert(labels, ("[%d,%d] %s : %s"):format(p.X, p.Y, g:GetFullName(), g.Text:gsub("\n", " ")))
-    end
-end
-for _, l in ipairs(labels) do say(l) end
-
-head("QUETES / CIBLES")
-local QT = workspace:FindFirstChild("QuestTarget")
-if QT then
-    local qb = {}
-    dumpString(QT, 0, qb, 3)
-    for _, l in ipairs(qb) do say(l) end
-end
-
-head("MOBS")
-local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
-if CHARS then
-    for _, m in ipairs(CHARS:GetChildren()) do
-        local h = m:FindFirstChildOfClass("Humanoid")
-        if h then
-            say(("%s HP=%d/%d DC=%s isBlocking=%s BlockBar=%s Target=%s canAttack=%s Idle=%s @ %s"):format(
-                m.Name, h.Health, h.MaxHealth,
-                tostring(m:GetAttribute("DC")), tostring(m:GetAttribute("isBlocking")),
-                tostring(m:GetAttribute("BlockBar")), tostring(m:GetAttribute("Target")),
-                tostring(m:GetAttribute("canAttack")), tostring(m:GetAttribute("Idle")),
-                m.PrimaryPart and tostring(m.PrimaryPart.Position) or "?"
-            ))
+    head("UI")
+    local n = 0
+    for _, g in ipairs(LP.PlayerGui:GetDescendants()) do
+        if g:IsA("TextLabel") and g.Text ~= "" and (g.Text:find("%d") or g.Text:find("Level") or g.Text:find("HP") or g.Text:find("Mastery")) then
+            local p = g.AbsolutePosition
+            say(("[%d,%d] %s : %s"):format(p.X, p.Y, g:GetFullName(), (g.Text:gsub("\n", " "))))
+            n = n + 1
+            if n >= 220 then break end
         end
     end
-end
 
-head("APPELS DE REMOTES")
-local KEYS = {
-    "Attack:FireServer","QuestTake","QuestQuit","TPNPC","NeedLVL","MaxLVL",
-    "GetItemInfo","Cooldown","Magnitude","Raycast","HitCount","Damage",
-    "BlockBar","M1Hold","TakeDamage","AttackSpeed","DamageShare"
-}
-for _, key in ipairs(KEYS) do
-    local hits = {}
-    for path, txt in pairs(SRC) do
-        local n = 0
-        for _ in txt:gmatch("\n") do n = n + 1 end
-        local lines = {}
-        for l in (txt .. "\n"):gmatch("(.-)\n") do table.insert(lines, l) end
+    head("QUETES / CIBLES")
+    local QT = workspace:FindFirstChild("QuestTarget")
+    if QT then
+        local qb = {}
+        dumpTree(QT, 0, qb, 3)
+        for _, l in ipairs(qb) do say(l) end
+    end
+
+    head("MOBS")
+    local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
+    if CHARS then
+        for _, m in ipairs(CHARS:GetChildren()) do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if h then
+                say(("%s HP=%d/%d DC=%s isBlocking=%s BlockBar=%s Target=%s canAttack=%s Idle=%s @ %s"):format(
+                    m.Name, h.Health, h.MaxHealth, tostring(m:GetAttribute("DC")), tostring(m:GetAttribute("isBlocking")),
+                    tostring(m:GetAttribute("BlockBar")), tostring(m:GetAttribute("Target")),
+                    tostring(m:GetAttribute("canAttack")), tostring(m:GetAttribute("Idle")),
+                    m.PrimaryPart and tostring(m.PrimaryPart.Position) or "?"))
+            end
+        end
+    end
+
+    head("APPELS DE REMOTES")
+    local KEYS = {"Attack:FireServer","QuestTake","QuestQuit","TPNPC","NeedLVL","MaxLVL","GetItemInfo",
+                  "Cooldown","Magnitude","Raycast","HitCount","BlockBar","M1Hold","TakeDamage","DamageShare"}
+    local found = {}
+    for path, lines in pairs(SRCL) do
         for i, l in ipairs(lines) do
-            if l:find(key, 1, true) then
-                table.insert(hits, ("### %s\n%s"):format(path,
-                    ("%5d| %s\n>>%5d| %s\n%5d| %s"):format(
-                        i - 1, lines[i - 1] or "", i, l, i + 1, lines[i + 1] or "")))
+            for _, k in ipairs(KEYS) do
+                if l:find(k, 1, true) then
+                    local b = found[k]
+                    if not b then b = {} found[k] = b end
+                    if #b < 6 then
+                        b[#b+1] = ("### %s\n%s\n>>%d| %s\n%s"):format(path,
+                            ("%5d| %s"):format(i - 1, lines[i - 1] or ""), i, l,
+                            ("%5d| %s"):format(i + 1, lines[i + 1] or ""))
+                    end
+                end
             end
         end
+        task.wait()
     end
-    if #hits > 0 then
-        say("\n----- " .. key .. " -----")
-        for i = 1, math.min(#hits, 12) do say(hits[i]) end
+    for _, k in ipairs(KEYS) do
+        if found[k] then
+            say("\n----- " .. k .. " -----")
+            for _, b in ipairs(found[k]) do say(b) end
+        end
     end
-end
+end)
 
 -- ============================================================
 head("PHASE 3 — MESURES RÉELLES")
 -- ============================================================
-local Attack = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Attack")
-if not Attack or not CHARS then warn("Attack ou CharactersAndNPCs manquant") return end
+pcall(function()
+    local Attack = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Attack")
+    local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
+    if not Attack or not CHARS then warn("Attack ou CharactersAndNPCs manquant") return end
 
-local function tool() local t = LP.Character and LP.Character:FindFirstChildOfClass("Tool") return t and t.Name or "Katana" end
-
-local function rootOf(m)
-    local r = m.PrimaryPart
-    if r and r:IsA("BasePart") then return r, "PrimaryPart" end
-    r = m:FindFirstChild("HumanoidRootPart")
-    if r and r:IsA("BasePart") then return r, "HRP" end
-    for _, d in ipairs(m:GetDescendants()) do
-        if d:IsA("BasePart") then return d, "BasePart:" .. d.Name end
+    local function tool()
+        local t = LP.Character and LP.Character:FindFirstChildOfClass("Tool")
+        return t and t.Name or "Katana"
     end
-    local o, pv = pcall(function() return m:GetPivot() end)
-    if o and pv then return nil, "PivotOnly", pv.Position end
-    return nil, "aucune"
-end
 
-local cands = {}
-for _, m in ipairs(CHARS:GetChildren()) do
-    local h = m:FindFirstChildOfClass("Humanoid")
-    if h and h.Health > 0 and m ~= LP.Character then
-        local part, src, piv = rootOf(m)
-        table.insert(cands, {m = m, h = h, part = part, src = src, piv = piv})
+    local function rootOf(m)
+        local r = m.PrimaryPart
+        if r and r:IsA("BasePart") then return r, "PrimaryPart" end
+        r = m:FindFirstChild("HumanoidRootPart")
+        if r and r:IsA("BasePart") then return r, "HRP" end
+        for _, d in ipairs(m:GetDescendants()) do
+            if d:IsA("BasePart") then return d, "BasePart:" .. d.Name end
+        end
+        local o, pv = pcall(function() return m:GetPivot() end)
+        if o and pv then return nil, "PivotOnly", pv.Position end
+        return nil, "aucune"
     end
-end
 
-local withPart = 0
-for _, e in ipairs(cands) do if e.part then withPart = withPart + 1 end end
-say(("résolus %d / %d (avec part: %d) · niveau lu: %d"):format(#cands, #CHARS:GetChildren(), withPart, level()))
-for i, e in ipairs(cands) do
-    local p = e.part and e.part.Position or e.piv
-    say(("%2d %-32s HP=%d/%d src=%s pos=%s"):format(i, e.m.Name, e.h.Health, e.h.MaxHealth, e.src,
-        p and ("%.0f,%.0f,%.0f"):format(p.X, p.Y, p.Z) or "?"))
-end
-if #cands == 0 then warn("[M3] aucun mob") return end
-
-local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-if not myRoot then warn("[M3] pas de HRP") return end
-
-local target, best = nil, math.huge
-for _, e in ipairs(cands) do
-    if e.part then
-        local d = (e.part.Position - myRoot.Position).Magnitude
-        if d < best then best, target = d, e end
+    local cands = {}
+    for _, m in ipairs(CHARS:GetChildren()) do
+        local h = m:FindFirstChildOfClass("Humanoid")
+        if h and h.Health > 0 and m ~= LP.Character then
+            local part, src, piv = rootOf(m)
+            cands[#cands+1] = {m = m, h = h, part = part, src = src, piv = piv}
+        end
     end
-end
-if not target then target = cands[1] end
-say("cible :", target.m.Name, target.h.Health .. "/" .. target.h.MaxHealth, target.src)
 
-local anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
-local pinning = true
-local pin = RunService.RenderStepped:Connect(function()
-    if not pinning or not target.part or not target.part.Parent then return end
-    target.part.CFrame = anchor
-    target.part.AssemblyLinearVelocity = Vector3.zero
-end)
+    local wp = 0
+    for _, e in ipairs(cands) do if e.part then wp = wp + 1 end end
+    say(("résolus %d / %d (avec part: %d) · niveau: %d"):format(#cands, #CHARS:GetChildren(), wp, level()))
+    for i, e in ipairs(cands) do
+        local p = e.part and e.part.Position or e.piv
+        say(("%2d %-32s HP=%d/%d src=%s pos=%s"):format(i, e.m.Name, e.h.Health, e.h.MaxHealth, e.src,
+            p and ("%.0f,%.0f,%.0f"):format(p.X, p.Y, p.Z) or "?"))
+    end
+    if #cands == 0 then warn("aucun mob") return end
 
-local function alive() return target.h.Parent and target.h.Health > 0 end
-local function hits()
-    local hi = LP.PlayerGui:FindFirstChild("HitIndicator")
-    local v = hi and hi:FindFirstChild("HitCount", true)
-    return v and v.Value or -1
-end
+    local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not myRoot then warn("pas de HRP") return end
 
--- A. dégâts
-local dmgs = {}
-for i = 1, 20 do
-    if not alive() then say("morte au coup " .. i) break end
-    local b = target.h.Health
-    Attack:FireServer("M1", tool(), false)
-    task.wait(0.55)
-    local d = b - target.h.Health
-    if d > 0 then table.insert(dmgs, d) end
-end
-if #dmgs > 0 then
-    local s = 0 for _, v in ipairs(dmgs) do s = s + v end
-    say(("DÉGÂTS: %d valides · moy %.1f · min %d · max %d"):format(#dmgs, s / #dmgs, math.min(table.unpack(dmgs)), math.max(table.unpack(dmgs))))
-else say("DÉGÂTS: aucun coup validé") end
+    local target, best = nil, math.huge
+    for _, e in ipairs(cands) do
+        if e.part then
+            local d = (e.part.Position - myRoot.Position).Magnitude
+            if d < best then best, target = d, e end
+        end
+    end
+    if not target then target = cands[1] end
+    say("cible :", target.m.Name, target.h.Health .. "/" .. target.h.MaxHealth, target.src)
 
--- B. cadence
-if alive() then
-    local t0, n0, b = os.clock(), hits(), target.h.Health
-    while os.clock() - t0 < 2 and alive() do
+    local anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
+    local pinning = true
+    local pin = RunService.RenderStepped:Connect(function()
+        if not pinning or not target.part or not target.part.Parent then return end
+        target.part.CFrame = anchor
+        target.part.AssemblyLinearVelocity = Vector3.zero
+    end)
+
+    local function alive() return target.h.Parent and target.h.Health > 0 end
+    local function hits()
+        local hi = LP.PlayerGui:FindFirstChild("HitIndicator")
+        local v = hi and hi:FindFirstChild("HitCount", true)
+        return v and v.Value or -1
+    end
+
+    local dmgs = {}
+    for i = 1, 20 do
+        if not alive() then say("morte au coup " .. i) break end
+        local b = target.h.Health
         Attack:FireServer("M1", tool(), false)
-        task.wait(0.1)
+        task.wait(0.55)
+        local d = b - target.h.Health
+        if d > 0 then dmgs[#dmgs+1] = d end
     end
-    say(("CADENCE: compteur %d -> %d en 2s · delta HP %d"):format(n0, hits(), b - target.h.Health))
-end
+    if #dmgs > 0 then
+        local s = 0 for _, v in ipairs(dmgs) do s = s + v end
+        say(("DÉGÂTS: %d valides · moy %.1f · min %d · max %d"):format(#dmgs, s / #dmgs, math.min(table.unpack(dmgs)), math.max(table.unpack(dmgs))))
+    else say("DÉGÂTS: aucun coup validé") end
 
--- C. DC
-if alive() then
-    local dc0 = target.m:GetAttribute("DC")
-    Attack:FireServer("M1", tool(), false)
-    task.wait(0.4)
-    say(("DC: %s -> %s"):format(tostring(dc0), tostring(target.m:GetAttribute("DC"))))
-end
+    if alive() then
+        local t0, n0, b = os.clock(), hits(), target.h.Health
+        while os.clock() - t0 < 2 and alive() do
+            Attack:FireServer("M1", tool(), false)
+            task.wait(0.1)
+        end
+        say(("CADENCE: compteur %d -> %d · delta HP %d"):format(n0, hits(), b - target.h.Health))
+    end
 
--- D. blocage
-if alive() then
-    Attack:FireServer("Block", tool())
-    task.wait(0.6)
-    say("BLOCK -> isBlocking=" .. tostring(target.m:GetAttribute("isBlocking")) .. " BlockBar=" .. tostring(target.m:GetAttribute("BlockBar")))
-    Attack:FireServer("Unblock", tool())
-    task.wait(0.3)
-    say("UNBLOCK -> isBlocking=" .. tostring(target.m:GetAttribute("isBlocking")))
-end
+    if alive() then
+        local dc0 = target.m:GetAttribute("DC")
+        Attack:FireServer("M1", tool(), false)
+        task.wait(0.4)
+        say(("DC: %s -> %s"):format(tostring(dc0), tostring(target.m:GetAttribute("DC"))))
+    end
 
--- E. portée
-pinning = false
-for _, dist in ipairs({3, 6, 10, 15, 20, 25, 30}) do
-    if not alive() then break end
-    local cf = myRoot.CFrame * CFrame.new(0, 0, -dist)
-    if target.part then target.part.CFrame = cf else pcall(function() target.m:PivotTo(cf) end) end
-    task.wait(0.25)
-    local b = target.h.Health
-    for _ = 1, 3 do Attack:FireServer("M1", tool(), false) task.wait(0.45) end
-    say(("PORTÉE %2d: %s (delta %d)"):format(dist, (b - target.h.Health) > 0 and "TOUCHE" or "raté", b - target.h.Health))
-end
+    if alive() then
+        Attack:FireServer("Block", tool())
+        task.wait(0.6)
+        say("BLOCK -> isBlocking=" .. tostring(target.m:GetAttribute("isBlocking")) .. " BlockBar=" .. tostring(target.m:GetAttribute("BlockBar")))
+        Attack:FireServer("Unblock", tool())
+        task.wait(0.3)
+        say("UNBLOCK -> isBlocking=" .. tostring(target.m:GetAttribute("isBlocking")))
+    end
 
--- F. aggro
-for _, dist in ipairs({10, 25, 45, 70}) do
-    if not alive() then break end
-    if target.part then target.part.CFrame = myRoot.CFrame * CFrame.new(0, 0, -dist) end
-    task.wait(0.4)
-    say(("AGGRO %2d: canAttack=%s Idle=%s Target=%s"):format(dist,
-        tostring(target.m:GetAttribute("canAttack")), tostring(target.m:GetAttribute("Idle")),
-        tostring(target.m:GetAttribute("Target"))))
-end
+    pinning = false
+    for _, dist in ipairs({3, 6, 10, 15, 20, 25, 30}) do
+        if not alive() then break end
+        local cf = myRoot.CFrame * CFrame.new(0, 0, -dist)
+        if target.part then target.part.CFrame = cf else pcall(function() target.m:PivotTo(cf) end) end
+        task.wait(0.25)
+        local b = target.h.Health
+        for _ = 1, 3 do Attack:FireServer("M1", tool(), false) task.wait(0.45) end
+        say(("PORTÉE %2d: %s (delta %d)"):format(dist, (b - target.h.Health) > 0 and "TOUCHE" or "raté", b - target.h.Health))
+    end
 
-pinning = false
-pin:Disconnect()
-say("FIN · cible " .. target.m.Name .. " · HP final " .. target.h.Health .. "/" .. target.h.MaxHealth)
+    for _, dist in ipairs({10, 25, 45, 70}) do
+        if not alive() then break end
+        if target.part then target.part.CFrame = myRoot.CFrame * CFrame.new(0, 0, -dist) end
+        task.wait(0.4)
+        say(("AGGRO %2d: canAttack=%s Idle=%s Target=%s"):format(dist,
+            tostring(target.m:GetAttribute("canAttack")), tostring(target.m:GetAttribute("Idle")),
+            tostring(target.m:GetAttribute("Target"))))
+    end
+
+    pinning = false
+    pin:Disconnect()
+    say("FIN · " .. target.m.Name .. " · HP final " .. target.h.Health .. "/" .. target.h.MaxHealth)
+end)
