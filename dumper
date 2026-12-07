@@ -1,12 +1,12 @@
 -- ============================================================
---  WL2 DUMPER v3 — scripts / data / contexte / mesures
---  v3 : découpage unique, écriture par paquets, yields, arbre joueur élagué
+--  WL2 DUMPER v4 — racines ciblées, plafond, progression
 -- ============================================================
 local Players    = game:GetService("Players")
 local RS         = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local LP         = Players.LocalPlayer
 local OUT        = "WL2_dump"
+local CAP        = 2500
 
 local nSay = 0
 local function say(...)
@@ -67,11 +67,29 @@ end
 -- ============================================================
 head("PHASE 1 — SCRIPTS")
 -- ============================================================
-local SRCL, scripts, failed = {}, {}, 0
-for _, inst in ipairs(game:GetDescendants()) do
-    if inst:IsA("LuaSourceContainer") then scripts[#scripts+1] = inst end
+local ROOTS = {}
+for _, name in ipairs({"ReplicatedStorage","ServerScriptService","ServerStorage","StarterPlayer","StarterGui","Workspace","Lighting"}) do
+    local s = game:FindService(name)
+    if s then ROOTS[#ROOTS+1] = s end
 end
-say("scripts : " .. #scripts)
+ROOTS[#ROOTS+1] = LP.PlayerScripts
+ROOTS[#ROOTS+1] = LP.PlayerGui
+
+local seen, scripts = {}, {}
+for _, root in ipairs(ROOTS) do
+    if root then
+        for _, inst in ipairs(root:GetDescendants()) do
+            if inst:IsA("LuaSourceContainer") and not seen[inst] then
+                seen[inst] = true
+                scripts[#scripts+1] = inst
+                if #scripts >= CAP then break end
+            end
+        end
+        task.wait()
+    end
+    if #scripts >= CAP then break end
+end
+say(("scripts : %d%s"):format(#scripts, #scripts >= CAP and (" (plafonné à " .. CAP .. ")") or ""))
 
 local useAppend = type(appendfile) == "function"
 local acc, buf, flushN = "", {}, 0
@@ -83,6 +101,7 @@ local function flush()
     else acc = acc .. chunk pcall(writefile, OUT .. "_scripts.txt", acc) end
 end
 
+local SRCL, failed = {}, 0
 for i, s in ipairs(scripts) do
     local txt = srcOf(s)
     if txt then
@@ -97,7 +116,10 @@ for i, s in ipairs(scripts) do
     else
         failed = failed + 1
     end
-    if i % 25 == 0 then task.wait() end
+    if i % 10 == 0 then
+        task.wait()
+        if i % 100 == 0 then say(("  ... %d/%d"):format(i, #scripts)) end
+    end
 end
 flush()
 say(("décompilés : %d · échecs : %d → %s_scripts.txt"):format(#scripts - failed, failed, OUT))
