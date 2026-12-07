@@ -1,7 +1,5 @@
 --[[ ============================================================
-     WEAK LEGACY 2 — WAR MACHINE v22
-     Architecture : Net / Body / World / Combat / Jobs / UI
-     Potassium / Delta / Xeno / Solara / Fluxus
+     WEAK LEGACY 2 — WAR MACHINE v23
      RightShift : masquer     Ctrl+Alt+U : décharger
      ============================================================ ]]
 
@@ -14,11 +12,11 @@ local Players, RS, Run, UIS, VIM, WS, HS =
 local PLR = Players.LocalPlayer
 local PG  = PLR:WaitForChild("PlayerGui")
 
-local VERSION = "v22"
+local VERSION = "v23"
 local ST = {
     live = true, busy = false, phase = "idle",
     target = nil, targetSince = 0, lastHp = -1, stuck = 0,
-    tpBudget = 0, lastTp = 0, kills = 0, hits = 0,
+    kills = 0, hits = 0, fixes = 0,
     questBusy = false, questTry = 0,
 }
 
@@ -33,10 +31,9 @@ local CFG = {
     equip = false, swap = false, swapDelay = 4, skills = false, skillRate = 1.2,
     speed = 16, fly = false, flySpeed = 60, noclip = true,
     esp = false, verbose = false,
-    blacklist = "Dummy",
+    blacklist = "",
 }
 
--- ---------------------------------------------------------------- config
 local CFG_PATH = "vl2_cfg.json"
 pcall(function()
     if isfile and isfile(CFG_PATH) then
@@ -55,26 +52,33 @@ local function save()
     end)
 end
 
--- ---------------------------------------------------------------- log
-local UIREFS, ERR = {}, {}
+-- ---------------------------------------------------------------- log + erreurs
+local UIREFS, ERR, REPAINT = {}, {}, {}
+
 local function log(t)
     print("[VL2] " .. tostring(t))
     if UIREFS.status then pcall(function() UIREFS.status.Text = tostring(t) end) end
 end
 local function vlog(t) if CFG.verbose then log(t) end end
+local function repaint(key)
+    local f = REPAINT[key]
+    if f then pcall(f) end
+end
 
-local function guard(name, fn, ...)
-    local ok, e = xpcall(fn, debug.traceback, ...)
+local function guard(name, fn)
+    local ok, e = xpcall(fn, debug.traceback)
     if ok then ERR[name] = nil; return true end
-    local b = ERR[name] or 0
-    ERR[name] = b + 1
-    if b % 8 == 0 then
-        local first = tostring(e):match("[^\n]+") or "?"
-        log("!" .. name .. " : " .. first:sub(1, 90))
-        if b >= 24 then
-            ERR[name] = 0
-            if CFG[name] ~= nil then CFG[name] = false end
-            log(name .. " désactivé (erreurs répétées)")
+    local b = (ERR[name] or 0) + 1
+    ERR[name] = b
+    if b % 6 == 1 then
+        log("!" .. name .. " : " .. (tostring(e):match("[^\n]+") or "?"):sub(1, 85))
+    end
+    if b >= 30 then
+        ERR[name] = 0
+        if CFG[name] ~= nil then
+            CFG[name] = false
+            repaint(name)
+            log(name .. " coupé après erreurs répétées")
         end
     end
     return false
@@ -85,10 +89,6 @@ local JOBS, ORDER = {}, {}
 local function job(name, period, fn)
     if not JOBS[name] then ORDER[#ORDER + 1] = name end
     JOBS[name] = { period = period, nextAt = os.clock() + period, fn = fn }
-end
-local function drop(name)
-    local j = JOBS[name]
-    if j then j.dead = true end
 end
 
 -- ---------------------------------------------------------------- net
@@ -104,10 +104,7 @@ local SHAPES = {
 local function allow(key, rate, burst)
     local b = NET.bucket[key]
     local now = os.clock()
-    if not b then
-        NET.bucket[key] = { tokens = burst - 1, at = now }
-        return true
-    end
+    if not b then NET.bucket[key] = { tokens = burst - 1, at = now }; return true end
     b.tokens = math.min(burst, b.tokens + (now - b.at) / rate)
     b.at = now
     if b.tokens < 1 then return false end
@@ -133,6 +130,7 @@ local function discover()
         end
     end
     if NET.profile and not NET.profile.remote.Parent then NET.profile = nil end
+    return #NET.attack
 end
 
 local function fire(remote, shape, mob, pos)
@@ -180,12 +178,12 @@ local function probe()
             task.wait(0.12)
             if h.Health < start or not h.Parent then
                 NET.profile = { remote = r, shape = shape }
-                log("attaque : " .. r.Name .. " forme " .. i)
+                log("attaque validée : " .. r.Name .. " forme " .. i)
                 return
             end
         end
     end
-    log("aucune forme d'attaque concluante")
+    log("aucune forme valide — capture manuelle nécessaire")
 end
 
 -- ---------------------------------------------------------------- body
@@ -256,20 +254,38 @@ end
 
 Run.RenderStepped:Connect(function()
     if not ST.live or not HRP or not HRP.Parent then return end
-    for _, p in ipairs(NOPARTS) do
-        if p.Parent and p.CanCollide then p.CanCollide = false end
+    if CFG.noclip then
+        for _, p in ipairs(NOPARTS) do
+            if p.Parent and p.CanCollide then p.CanCollide = false end
+        end
     end
     if LOCK and not CFG.fly then
         HRP.AssemblyLinearVelocity = Vector3.zero
-        HRP.CFrame = CFrame.new(LOCK, HRP.CFrame.LookVector)
+        HRP.CFrame = CFrame.new(LOCK, hrp_look())
     end
 end)
 
+function hrp_look()
+    local h = HRP
+    return h and h.CFrame.LookVector or Vector3.new(0, 0, -1)
+end
+
 -- ---------------------------------------------------------------- world
-local MOBS = {}
+local MOBS, SKIP = {}, {}
+
 local function mobNode(m) return m:FindFirstChild("HumanoidRootPart") or m.PrimaryPart end
+local function skip(mob, secs) SKIP[mob] = os.clock() + (secs or 5) end
+local function skipped(mob)
+    local t = SKIP[mob]
+    if t then
+        if os.clock() < t then return true end
+        SKIP[mob] = nil
+    end
+    return false
+end
 
 local function blacklisted(name)
+    if CFG.blacklist == "" then return false end
     for part in CFG.blacklist:gmatch("[^,]+") do
         local p = part:match("^%s*(.-)%s*$"):lower()
         if p ~= "" and name:lower():find(p, 1, true) then return true end
@@ -287,7 +303,7 @@ local function collect()
         local n = mobNode(m)
         if not h or not n or h.Health <= 0 or seen[m] then return end
         if Players:GetPlayerFromCharacter(m) then return end
-        if blacklisted(m.Name) then return end
+        if free and blacklisted(m.Name) then return end
         seen[m] = true
         out[#out + 1] = { m = m, h = h, n = n, d = (n.Position - origin).Magnitude, free = free }
     end
@@ -325,7 +341,7 @@ end
 
 local function nextMob()
     for _, e in ipairs(MOBS) do
-        if e.m.Parent and e.h.Health > 0 and not e.claimed then return e.m end
+        if e.m.Parent and e.h.Health > 0 and not ACTIVE[e.m] and not skipped(e.m) then return e.m end
     end
 end
 
@@ -347,6 +363,12 @@ end
 local DMG = { ema = 0.01 }
 local TRACK, ACTIVE = {}, {}
 
+local function activeCount()
+    local n = 0
+    for _ in next, ACTIVE do n += 1 end
+    return n
+end
+
 local function pct(mob, h)
     local t = TRACK[mob]
     if not t then t = { max = math.max(h.MaxHealth, 1) }; TRACK[mob] = t end
@@ -365,19 +387,19 @@ end
 
 local function kill(mob, h)
     if ACTIVE[mob] then return end
-    if #(function() local n = 0; for _ in next, ACTIVE do n += 1 end; return { n } end)() >= CFG.maxKills then return end
-    ACTIVE[mob] = true
-    mob.claimed = true
-    local anchor = mobNode(mob)
-    anchor = anchor and anchor.Position
+    if activeCount() >= CFG.maxKills then return end
+    local anchorNode = mobNode(mob)
+    if not anchorNode then skip(mob, 3); return end
+    local anchor = anchorNode.Position
 
+    ACTIVE[mob] = true
     task.spawn(function()
-        local t0, lastHit, fixes, flatFor = os.clock(), 0, 0, 0
+        local t0, lastHit, fixes, stall = os.clock(), 0, 0, 0
         while ST.live and mob.Parent and h.Parent and h.Health > 0
               and (os.clock() - t0) < CFG.killTimeout do
             local ok = pcall(function()
                 local n = mobNode(mob)
-                if n and anchor then
+                if n then
                     local p = n.Position
                     local dy = math.abs(p.Y - CFG.killY)
                     local drift = (Vector3.new(p.X, 0, p.Z) - Vector3.new(anchor.X, 0, anchor.Z)).Magnitude
@@ -385,6 +407,7 @@ local function kill(mob, h)
                         n.AssemblyLinearVelocity = Vector3.zero
                         n.CFrame = CFrame.new(Vector3.new(anchor.X, CFG.killY, anchor.Z), n.CFrame.LookVector)
                         fixes += 1
+                        ST.fixes += 1
                     end
                 end
             end)
@@ -393,42 +416,44 @@ local function kill(mob, h)
                 lastHit = os.clock()
                 for _ = 1, math.max(1, CFG.burst) do pcall(strike, mob) end
             end
-            if h.Health >= h.MaxHealth * 0.999 then flatFor += 1 else flatFor = 0 end
-            if flatFor > 40 then break end
+            if h.Health >= h.MaxHealth * 0.999 then stall += 1 else stall = 0 end
+            if stall > 40 then break end
             task.wait(CFG.reTp)
         end
         ACTIVE[mob] = nil
         TRACK[mob] = nil
-        if h.Health <= 0 then ST.kills += 1 end
+        if h.Health <= 0 then ST.kills += 1 else skip(mob, 6) end
         vlog("kill " .. mob.Name .. " " .. string.format("%.1fs/%d corr", os.clock() - t0, fixes))
     end)
 end
 
--- ---------------------------------------------------------------- jobs : combat
+-- ---------------------------------------------------------------- jobs combat
 job("collect", 0.45, function()
     if CFG.farm or CFG.aura or CFG.esp then collect() end
 end)
 
 job("farm", 0.05, function()
-    if not CFG.farm then if ST.phase ~= "idle" then ST.phase = "idle" end return end
+    if not CFG.farm then ST.phase = "idle" return end
     if not HRP or not HUM or HUM.Health <= 0 then return end
     if ST.busy then return end
 
     local pick
     for _, e in ipairs(MOBS) do
-        if e.m.Parent and e.h.Health > 0 and not ACTIVE[e.m] then pick = e break end
+        if e.m.Parent and e.h.Health > 0 and not ACTIVE[e.m] and not skipped(e.m) then pick = e break end
     end
     if not pick then LOCK = nil; ST.phase = "idle"; ST.target = nil; return end
 
     if ST.target ~= pick.m then
-        ST.target = pick.m; ST.targetSince = os.clock()
-        ST.lastHp = -1; ST.stuck = 0; ST.phase = "approach"
+        ST.target = pick.m
+        ST.targetSince = os.clock()
+        ST.lastHp = pick.h.Health
+        ST.stuck = 0
     end
 
     noteDamage(pick.m, pick.h)
     if ST.lastHp == pick.h.Health then ST.stuck += 1 else ST.stuck = 0 end
     if os.clock() - ST.targetSince > 2.5 and ST.stuck > 8 then
-        pick.m.claimed = true
+        skip(pick.m, 5)
         ST.target = nil
         vlog("anti-blocage " .. pick.m.Name)
         return
@@ -456,7 +481,7 @@ end)
 job("aura", 0.15, function()
     if not CFG.aura then return end
     for _, e in ipairs(MOBS) do
-        if e.m.Parent and e.h.Health > 0 and e.d <= CFG.auraRadius then
+        if e.m.Parent and e.h.Health > 0 and e.d <= CFG.auraRadius and not skipped(e.m) then
             pcall(strike, e.m)
             if pct(e.m, e.h) >= CFG.killPct then kill(e.m, e.h) end
         end
@@ -467,7 +492,7 @@ job("probe", 1.5, function()
     if (CFG.farm or CFG.aura) and not NET.profile then probe() end
 end)
 
--- ---------------------------------------------------------------- jobs : armes
+-- ---------------------------------------------------------------- armes
 local PRIORITY = { "zenitsu", "sun", "moon", "flame", "water", "thunder", "sword", "katana", "blade", "saber", "spear", "axe" }
 local function score(n)
     local low = n:lower()
@@ -491,7 +516,7 @@ local function equip(t)
 end
 
 local swapIdx, lastSwap, lastSkill = 1, 0, 0
-job("arme", 0.4, function()
+job("equip", 0.4, function()
     if not CHAR or not HUM then return end
     local held = CHAR:FindFirstChildOfClass("Tool")
     local list = weapons()
@@ -562,6 +587,18 @@ local function qList()
     return out
 end
 
+function questMobs()
+    local out = {}
+    local qt = WS:FindFirstChild("QuestTarget")
+    if qt then
+        for _, m in next, qt:GetChildren() do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 then out[#out + 1] = m end
+        end
+    end
+    return out
+end
+
 local function takeQuest(npc, idx, pos)
     local take = questRemotes()
     if not take then return false end
@@ -573,11 +610,10 @@ local function takeQuest(npc, idx, pos)
     return false
 end
 
-job("quete", 1, function()
+job("autoQuest", 1, function()
     if not CFG.autoQuest or ST.questBusy then return end
     if qActive() then
-        local qt = WS:FindFirstChild("QuestTarget")
-        if qt and #qt:GetChildren() > 0 then ST.questTry = 0 return end
+        if #questMobs() > 0 then ST.questTry = 0 return end
         ST.questBusy = true
         local _, quit = questRemotes()
         if quit then pcall(function() quit:FireServer() end) end
@@ -719,7 +755,10 @@ local function buildUI()
     })
     new("UICorner", stop, { CornerRadius = UDim.new(0, 5) })
     stop.MouseButton1Click:Connect(function()
-        CFG.farm, CFG.aura, CFG.autoQuest, CFG.fly = false, false, false, false
+        for _, k in ipairs({ "farm", "aura", "autoQuest", "fly", "equip", "swap", "skills" }) do
+            CFG[k] = false
+            repaint(k)
+        end
         LOCK = nil; ST.target = nil; save()
         log("arrêt")
     end)
@@ -782,11 +821,12 @@ local function buildUI()
         })
         new("UICorner", btn, { CornerRadius = UDim.new(0, 5) })
         local function paint()
-            local on = CFG[key]
+            local on = CFG[key] == true
             btn.Text = on and "ON" or "OFF"
             btn.BackgroundColor3 = on and Color3.fromRGB(30, 110, 200) or Color3.fromRGB(40, 52, 68)
             btn.TextColor3 = on and Color3.fromRGB(255, 255, 255) or Color3.fromRGB(150, 165, 185)
         end
+        REPAINT[key] = paint
         btn.MouseButton1Click:Connect(function()
             CFG[key] = not CFG[key]
             paint(); save()
@@ -913,7 +953,7 @@ local function buildUI()
 
     local pd = page("Diag")
     UIREFS.out = new("TextLabel", pd, {
-        Size = UDim2.new(1, 0, 0, 260), BackgroundTransparency = 1, Font = Enum.Font.Code,
+        Size = UDim2.new(1, 0, 0, 250), BackgroundTransparency = 1, Font = Enum.Font.Code,
         TextSize = 11, TextColor3 = Color3.fromRGB(180, 200, 225), Text = "",
         TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, TextWrapped = true,
     })
@@ -928,12 +968,13 @@ local function buildUI()
     end
     diagBtn("AUTO-TEST", selfTest)
     diagBtn("SONDER LES REMOTES", function() NET.profile = nil; probe() end)
+    diagBtn("RÉPARER", function() repair() end)
 
     show("Farm")
     GUI.Enabled = true
 end
 
--- ---------------------------------------------------------------- diag
+-- ---------------------------------------------------------------- diag + repair
 function selfTest()
     local L = {}
     local function add(t, okk) L[#L + 1] = (okk and "[OK] " or "[KO] ") .. t end
@@ -947,26 +988,27 @@ function selfTest()
     add("armes : " .. #weapons(), #weapons() > 0)
     add("niveau : " .. tostring(level()), true)
     add("EMA dégâts : " .. string.format("%.4f", DMG.ema), true)
-    add("kills : " .. ST.kills .. " / coups : " .. ST.hits, true)
+    add("kills " .. ST.kills .. " coups " .. ST.hits .. " corr " .. ST.fixes, true)
+    add("mobs en cache : " .. #MOBS, #MOBS > 0)
     for k, v in next, ERR do L[#L + 1] = "[ERR] " .. k .. " x" .. v end
     if UIREFS.out then pcall(function() UIREFS.out.Text = table.concat(L, "\n") end) end
     for _, l in ipairs(L) do print("[TEST] " .. l) end
 end
 
-function questMobs()
-    local out = {}
-    local qt = WS:FindFirstChild("QuestTarget")
-    if qt then
-        for _, m in next, qt:GetChildren() do
-            local h = m:FindFirstChildOfClass("Humanoid")
-            if h and h.Health > 0 then out[#out + 1] = m end
-        end
-    end
-    return out
+function repair()
+    ERR = {}
+    SKIP = {}
+    ACTIVE = {}
+    NET.profile = nil
+    LOCK = nil
+    if PLR.Character then bind(PLR.Character) end
+    discover()
+    for k, v in next, CFG do if type(v) == "boolean" then repaint(k) end end
+    collect()
+    log("réparé — remotes " .. #NET.attack .. ", cache " .. #MOBS)
 end
 
 -- ---------------------------------------------------------------- superviseur
-local BEAT = {}
 job("labels", 1.2, function()
     if UIREFS.lvl then UIREFS.lvl.Text = "niveau : " .. tostring(level()) end
     if UIREFS.qm then UIREFS.qm.Text = "mobs de quête : " .. #questMobs() end
@@ -981,18 +1023,12 @@ job("labels", 1.2, function()
 end)
 
 job("watch", 1, function()
-    local dead = {}
-    for _, n in ipairs(ORDER) do
-        local j = JOBS[n]
-        if j and j.dead then dead[#dead + 1] = n end
-    end
-    for _, n in ipairs(dead) do JOBS[n] = nil end
     if not HRP and PLR.Character then bind(PLR.Character) end
     if #NET.attack == 0 then discover() end
 end)
 
--- ---------------------------------------------------------------- driver unique
-local FRAME_BUDGET = 3
+-- ---------------------------------------------------------------- driver
+local FRAME_BUDGET = 4
 Run.Heartbeat:Connect(function()
     if not ST.live then return end
     local now = os.clock()
@@ -1008,11 +1044,9 @@ Run.Heartbeat:Connect(function()
     end
 end)
 
--- ---------------------------------------------------------------- api + teardown
-local CONNS = {}
+-- ---------------------------------------------------------------- api
 local function unload()
     ST.live = false
-    for _, c in ipairs(CONNS) do pcall(function() c:Disconnect() end) end
     if HUM then pcall(function() HUM.WalkSpeed = 16; HUM.PlatformStand = false end) end
     if GUI then GUI:Destroy() end
     ESPF:Destroy()
@@ -1030,5 +1064,6 @@ local ok, err = pcall(buildUI)
 if not ok then warn("[VL2] UI KO : " .. tostring(err)) end
 
 discover()
-_G.VL2 = { CFG = CFG, ST = ST, NET = NET, api = { test = selfTest, probe = probe, unload = unload, save = save } }
-log("war machine " .. VERSION .. " en ligne — remotes: " .. #NET.attack)
+collect()
+_G.VL2 = { CFG = CFG, ST = ST, NET = NET, api = { test = selfTest, probe = probe, repair = repair, unload = unload } }
+log("war machine " .. VERSION .. " — remotes " .. #NET.attack .. ", mobs " .. #MOBS)
