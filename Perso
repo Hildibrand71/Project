@@ -1,7 +1,6 @@
 --[[ ============================================================
-     WL2 Hub v38 - Potassium - serveur prive solo
-     Mesure : 12 studs reels, 0.33 s, diagonale 70 dgt,
-     insta kill par autorite, quete a 5 arguments.
+     WL2 Hub v40 - Potassium - serveur prive solo
+     Mesure : 12 studs reels, 0.33 s, diagonale 70 dgt.
      RightShift : afficher / masquer.  X : fermer.
      ============================================================ ]]
 
@@ -18,6 +17,11 @@ local G = (getgenv and getgenv()) or _G
 local token = tostring(os.clock()) .. math.random(1000, 9999)
 G.WL2_TOKEN = token
 local function alive() return G.WL2_TOKEN == token end
+
+local DIAG = {
+    scans = 0, mobs = 0, target = "-", dist = 0, m1 = 0, kill = 0, err = "-",
+    atk = "?", tp = "?", qt = "?", items = "?", iown = "?",
+}
 
 local function gv(name)
     local f = G and G[name]
@@ -50,6 +54,12 @@ local RepeatQuest = wf(Events, "RepeatQuest")
 local okItems, Items = pcall(function()
     return require(RS:WaitForChild("Modules"):WaitForChild("Items"))
 end)
+
+DIAG.atk = Attack and "ok" or "absent"
+DIAG.tp = TPNPC and "ok" or "absent"
+DIAG.qt = QuestTake and "ok" or "absent"
+DIAG.items = okItems and "ok" or "absent"
+DIAG.iown = isNetworkOwner and "ok" or "absent"
 
 local function info(name, key)
     if not okItems or type(name) ~= "string" then return nil end
@@ -139,31 +149,52 @@ local function ownerPart(m)
     return nil
 end
 
+-- ---------------- scan ----------------
 local MOBS, ALL = {}, {}
-local function scan()
-    local out, all, n = {}, {}, 0
+
+local function keep(d, out, all)
+    local h = d:FindFirstChildOfClass("Humanoid")
+    if h and h.Health > 0 and not Players:GetPlayerFromCharacter(d) then
+        all[#all + 1] = d
+        if CFG.filter == "" or string.find(string.lower(d.Name), string.lower(CFG.filter), 1, true) then
+            out[#out + 1] = d
+        end
+        return true
+    end
+    return false
+end
+
+local function scanWalk(out, all)
     local function walk(inst, depth)
-        if depth > 3 then return end
-        local ok, kids = pcall(function() return inst:GetChildren() end)
+        if depth > 6 then return end
+        local ok, kids = pcall(inst.GetChildren, inst)
         if not ok then return end
         for _, d in ipairs(kids) do
-            n += 1
-            if n > 4000 then return end
             if d:IsA("Model") then
-                local h = d:FindFirstChildOfClass("Humanoid")
-                if h and h.Health > 0 and not Players:GetPlayerFromCharacter(d) then
-                    all[#all + 1] = d
-                    if CFG.filter == "" or string.find(string.lower(d.Name), string.lower(CFG.filter), 1, true) then
-                        out[#out + 1] = d
-                    end
-                else
-                    walk(d, depth + 1)
-                end
+                if not keep(d, out, all) then walk(d, depth + 1) end
+            elseif d:IsA("Folder") then
+                walk(d, depth + 1)
             end
         end
     end
     walk(workspace, 0)
+end
+
+local function scanDeep(out, all)
+    local ok, list = pcall(function() return workspace:GetDescendants() end)
+    if not ok then return end
+    for _, d in ipairs(list) do
+        if d:IsA("Model") then keep(d, out, all) end
+    end
+end
+
+local function scan()
+    local out, all = {}, {}
+    pcall(scanWalk, out, all)
+    if #all == 0 then pcall(scanDeep, out, all) end
     ALL, MOBS = all, out
+    DIAG.scans += 1
+    DIAG.mobs = #all
 end
 
 local function present(t)
@@ -172,8 +203,8 @@ local function present(t)
     if lt:sub(-1) == "s" then lt = lt:sub(1, -2) end
     for _, m in ipairs(ALL) do
         local n = string.lower(m.Name)
-        if #n >= 4 then
-            if string.find(n, lt, 1, true) or string.find(lt, n, 1, true) then return true end
+        if #n >= 4 and (string.find(n, lt, 1, true) or string.find(lt, n, 1, true)) then
+            return true
         end
     end
     return false
@@ -198,6 +229,20 @@ local function target()
     return nil
 end
 
+local function nearest()
+    local r = root()
+    if not r then return nil, 0 end
+    local best, bd = nil, CFG.range
+    for _, m in ipairs(MOBS) do
+        local p = mobPos(m)
+        if p then
+            local d = (p - r.Position).Magnitude
+            if d < bd then best, bd = m, d end
+        end
+    end
+    return best, bd
+end
+
 local function stepTo(dest)
     local r = root()
     if not r or stepping then return end
@@ -219,37 +264,39 @@ end
 task.spawn(function()
     while alive() do
         task.wait(0.4)
-        if CFG.autoFarm or CFG.aura or CFG.esp or CFG.autoQuest then scan() end
-        if CFG.autoFarm then
-            local r = root()
-            if r and not (sticky and valid(sticky)) then
-                local best, bd = nil, CFG.range
-                for _, m in ipairs(MOBS) do
-                    local p = mobPos(m)
-                    if p then
-                        local d = (p - r.Position).Magnitude
-                        if d < bd then best, bd = m, d end
+        local ok, err = pcall(function()
+            if CFG.autoFarm or CFG.aura or CFG.esp or CFG.autoQuest then scan() end
+            if CFG.autoFarm then
+                if not (sticky and valid(sticky)) then
+                    local best, bd = nearest()
+                    sticky = best
+                    if best then
+                        DIAG.target = best.Name
+                        DIAG.dist = math.floor(bd)
+                        if bd > 60 then
+                            local p = mobPos(best)
+                            if p then task.spawn(function() stepTo(p) end) end
+                        end
+                    else
+                        DIAG.target = "-"
+                        DIAG.err = #ALL == 0 and "aucun mob visible" or "aucun mob a portee"
                     end
                 end
-                sticky = best
-                if best and bd > 60 then
-                    local p = mobPos(best)
-                    if p then task.spawn(function() stepTo(p) end) end
+            end
+            if CFG.esp then
+                for _, m in ipairs(MOBS) do
+                    if not m:FindFirstChild("WL2ESP") then
+                        local hl = Instance.new("Highlight")
+                        hl.Name = "WL2ESP"
+                        hl.FillColor = Color3.fromRGB(78, 168, 255)
+                        hl.FillTransparency = 0.7
+                        hl.OutlineColor = Color3.fromRGB(120, 200, 255)
+                        hl.Parent = m
+                    end
                 end
             end
-        end
-        if CFG.esp then
-            for _, m in ipairs(MOBS) do
-                if not m:FindFirstChild("WL2ESP") then
-                    local hl = Instance.new("Highlight")
-                    hl.Name = "WL2ESP"
-                    hl.FillColor = Color3.fromRGB(78, 168, 255)
-                    hl.FillTransparency = 0.7
-                    hl.OutlineColor = Color3.fromRGB(120, 200, 255)
-                    hl.Parent = m
-                end
-            end
-        end
+        end)
+        if not ok then DIAG.err = "scan: " .. tostring(err) end
     end
 end)
 
@@ -257,36 +304,44 @@ end)
 local killAt = {}
 RunService.RenderStepped:Connect(function()
     if not alive() or stepping then return end
-    local _, h, r = char()
-    if not h or not r then return end
-    local t = nil
-    if CFG.autoFarm then t = target() end
-    if not t then
-        if h.AutoRotate ~= true then h.AutoRotate = true end
-        return
-    end
-    local p = mobPos(t)
-    if not p then return end
+    local ok, err = pcall(function()
+        local _, h, r = char()
+        if not h or not r then return end
+        local t = nil
+        if CFG.autoFarm then t = target() end
+        if not t then
+            if h.AutoRotate ~= true then h.AutoRotate = true end
+            return
+        end
+        local p = mobPos(t)
+        if not p then return end
 
-    h.AutoRotate = false
-    local k = CFG.reach * 0.7071
-    local desired = (CFrame.new(p) * CFrame.new(k, -3, k)).Position
-    r.CFrame = CFrame.lookAt(desired, p + Vector3.new(0, -1, 0))
-    r.AssemblyLinearVelocity = Vector3.zero
+        h.AutoRotate = false
+        local k = CFG.reach * 0.7071
+        local desired = (CFrame.new(p) * CFrame.new(k, -3, k)).Position
+        r.CFrame = CFrame.lookAt(desired, p + Vector3.new(0, -1, 0))
+        r.AssemblyLinearVelocity = Vector3.zero
 
-    if CFG.instaKill and isNetworkOwner then
-        local last = killAt[t] or 0
-        if os.clock() - last > 0.2 then
-            killAt[t] = os.clock()
-            local mh = t:FindFirstChildOfClass("Humanoid")
-            local part = ownerPart(t)
-            if mh and mh.Health > 0 and part then
-                local own = false
-                pcall(function() own = isNetworkOwner(part) end)
-                if own then pcall(function() mh.Health = 0 end) end
+        if CFG.instaKill then
+            local last = killAt[t] or 0
+            if os.clock() - last > 0.25 then
+                killAt[t] = os.clock()
+                local mh = t:FindFirstChildOfClass("Humanoid")
+                local part = ownerPart(t)
+                if mh and mh.Health > 0 then
+                    local own = not isNetworkOwner
+                    if not own and part then
+                        pcall(function() own = isNetworkOwner(part) end)
+                    end
+                    if own then
+                        local done = pcall(function() mh.Health = 0 end)
+                        if done then DIAG.kill += 1 end
+                    end
+                end
             end
         end
-    end
+    end)
+    if not ok then DIAG.err = "pin: " .. tostring(err) end
 end)
 
 -- ---------------- attaque ----------------
@@ -294,7 +349,7 @@ local function tool()
     local c = LP.Character
     if c then
         for _, d in ipairs(c:GetChildren()) do
-            if d:IsA("Tool") then CFG.weapon = d.Name; return d.Name end
+            if d:IsA("Tool") then CFG.weapon = d.Name; return d, d.Name end
         end
     end
     local bp = LP:FindFirstChild("Backpack")
@@ -304,35 +359,48 @@ local function tool()
                 CFG.weapon = d.Name
                 local _, h = char()
                 if h then pcall(function() h:EquipTool(d) end) end
-                return d.Name
+                return d, d.Name
             end
         end
     end
-    return CFG.weapon
+    return nil, CFG.weapon
+end
+
+local function swing()
+    if not Attack then return false end
+    local obj, name = tool()
+    local ok = pcall(function() Attack:FireServer("M1", name, false) end)
+    if not ok then ok = pcall(function() Attack:FireServer("M1", name) end) end
+    if not ok then ok = pcall(function() Attack:FireServer("M1") end) end
+    if obj then pcall(function() obj:Activate() end) end
+    if ok then DIAG.m1 += 1 end
+    return ok
 end
 
 task.spawn(function()
     while alive() do
         task.wait(CFG.cadence)
-        if (CFG.autoFarm or CFG.aura) and Attack then
+        local ok, err = pcall(function()
+            if not (CFG.autoFarm or CFG.aura) then return end
             local r = root()
-            if r then
-                local list = {}
-                if CFG.autoFarm then
-                    local t = target()
-                    if t then list[1] = t end
-                elseif CFG.aura then
-                    for _, m in ipairs(MOBS) do list[#list + 1] = m end
+            if not r then return end
+            if CFG.autoFarm then
+                local t = target()
+                if t then
+                    local p = mobPos(t)
+                    if p and (p - r.Position).Magnitude <= CFG.reach + 2 then swing() end
                 end
-                for _, m in ipairs(list) do
+            else
+                for _, m in ipairs(MOBS) do
                     local p = mobPos(m)
                     if p and (p - r.Position).Magnitude <= CFG.reach + 2 then
-                        pcall(function() Attack:FireServer("M1", tool(), false) end)
+                        swing()
                         break
                     end
                 end
             end
-        end
+        end)
+        if not ok then DIAG.err = "attaque: " .. tostring(err) end
     end
 end)
 
@@ -367,7 +435,12 @@ local function quitQuest()
 end
 
 local function takeQuest(name)
-    if not QuestTake or not name then return false end
+    if not name then return false end
+    if TPNPC then
+        pcall(function() TPNPC:FireServer("SwordsmithVillage", "Quest Dummy 1") end)
+        task.wait(1.5)
+    end
+    if not QuestTake then return false end
     local nk = info(name, "NeedKill")
     local i4 = info(name, "Info4")
     local i2 = info(name, "Info2")
@@ -378,11 +451,9 @@ local function takeQuest(name)
         task.wait(1.2)
         if activeQuest() then return true end
     end
-
     pcall(function() QuestTake:FireServer(name, nk) end)
     task.wait(1)
     if activeQuest() then return true end
-
     pcall(function() QuestTake:FireServer(name) end)
     task.wait(1)
     return activeQuest() ~= nil
@@ -400,35 +471,36 @@ local qbusy, lastQuest, questSince = false, nil, 0
 task.spawn(function()
     while alive() do
         task.wait(1.5)
-        if not CFG.autoQuest or qbusy then continue end
-        qbusy = true
-        local ok, err = pcall(function()
-            local cur = activeQuest()
-            if cur ~= lastQuest then
-                lastQuest = cur
-                questSince = os.clock()
-            end
-            if cur then
-                local q
-                for _, v in ipairs(QUESTS) do
-                    if v.name == cur then q = v; break end
+        if CFG.autoQuest and not qbusy then
+            qbusy = true
+            local ok, err = pcall(function()
+                local cur = activeQuest()
+                if cur ~= lastQuest then
+                    lastQuest = cur
+                    questSince = os.clock()
                 end
-                if q and not present(q.target) and os.clock() - questSince > 6 then
-                    quitQuest()
-                    task.wait(1)
-                    cur = activeQuest()
+                if cur then
+                    local q
+                    for _, v in ipairs(QUESTS) do
+                        if v.name == cur then q = v; break end
+                    end
+                    if q and not present(q.target) and os.clock() - questSince > 6 then
+                        quitQuest()
+                        task.wait(1)
+                        cur = activeQuest()
+                    end
                 end
-            end
-            if not cur then
-                scan()
-                local q = pick()
-                if q then
-                    if takeQuest(q.name) then sticky = nil end
+                if not cur then
+                    scan()
+                    local q = pick()
+                    if q then
+                        if takeQuest(q.name) then sticky = nil end
+                    end
                 end
-            end
-        end)
-        if not ok then warn("[WL2] quete: " .. tostring(err)) end
-        qbusy = false
+            end)
+            if not ok then DIAG.err = "quete: " .. tostring(err) end
+            qbusy = false
+        end
     end
 end)
 
@@ -453,11 +525,13 @@ end)
 task.spawn(function()
     while alive() do
         task.wait(1)
-        local _, h = char()
-        if h then
-            if h.WalkSpeed ~= CFG.speed then h.WalkSpeed = CFG.speed end
-            if h.UseJumpPower and h.JumpPower ~= CFG.jump then h.JumpPower = CFG.jump end
-        end
+        pcall(function()
+            local _, h = char()
+            if h then
+                if h.WalkSpeed ~= CFG.speed then h.WalkSpeed = CFG.speed end
+                if h.UseJumpPower and h.JumpPower ~= CFG.jump then h.JumpPower = CFG.jump end
+            end
+        end)
     end
 end)
 
@@ -495,24 +569,21 @@ local TP = {
     { "Monde principal", "MainWorldTP" },
 }
 
-local statusUntil = 0
-local function note(text)
-    statusUntil = os.clock() + 4
-    if zone then zone.Text = text end
-end
-
 local function travel(key, npc)
-    if not TPNPC then return "pas de remote" end
+    if not TPNPC then return "remote absent" end
     local r = root()
     local from = r and r.Position
-    pcall(function()
-        if npc and npc ~= "" then
-            TPNPC:FireServer(key, npc)
-        else
-            TPNPC:FireServer(key)
+    if npc and npc ~= "" then
+        pcall(function() TPNPC:FireServer(key, npc) end)
+    else
+        pcall(function() TPNPC:FireServer(key) end)
+        task.wait(0.8)
+        local r2 = root()
+        if from and r2 and (r2.Position - from).Magnitude < 60 then
+            pcall(function() TPNPC:FireServer(key, "Teleport") end)
         end
-    end)
-    task.wait(1.6)
+    end
+    task.wait(1.8)
     local nr = root()
     if from and nr then
         local d = (nr.Position - from).Magnitude
@@ -529,6 +600,8 @@ local ACCENT = Color3.fromRGB(78, 168, 255)
 local BG = Color3.fromRGB(14, 14, 18)
 local CARD = Color3.fromRGB(24, 24, 30)
 local TXT = Color3.fromRGB(200, 205, 215)
+local BAD = Color3.fromRGB(230, 130, 130)
+local GOOD = Color3.fromRGB(110, 200, 140)
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "WL2Hub"
@@ -606,6 +679,12 @@ zone.TextColor3 = Color3.fromRGB(120, 125, 135)
 zone.Text = "chargement…"
 zone.ZIndex = 5
 zone.Parent = main
+
+local statusUntil = 0
+local function note(text)
+    statusUntil = os.clock() + 4
+    zone.Text = text
+end
 
 local rail = Instance.new("Frame")
 rail.Size = UDim2.new(0, 60, 1, -44)
@@ -929,6 +1008,35 @@ do
     Instance.new("UICorner", box).CornerRadius = UDim.new(0, 6)
     box.FocusLost:Connect(function() CFG.filter = box.Text; save(); scan() end)
 
+    button(c2, "Forcer un scan", function()
+        scan()
+        note("mobs trouves : " .. #ALL)
+    end, 2)
+
+    button(c2, "Test complet", function()
+        task.spawn(function()
+            scan()
+            if #MOBS == 0 then note("test : aucun mob trouve (" .. #ALL .. " vus)"); return end
+            local r = root()
+            if not r then note("test : pas de personnage"); return end
+            local best, bd = nearest()
+            if not best then note("test : rien a portee"); return end
+            note("test : cible " .. best.Name .. " a " .. math.floor(bd))
+            sticky = best
+            task.wait(0.9)
+            local hh = best:FindFirstChildOfClass("Humanoid")
+            local before = hh and hh.Health or 0
+            local rr = root()
+            local p = mobPos(best)
+            local dist = (p and rr) and (p - rr.Position).Magnitude or -1
+            local m0 = DIAG.m1
+            for _ = 1, 3 do swing(); task.wait(0.45) end
+            task.wait(0.4)
+            local after = hh and hh.Health or 0
+            note(string.format("test : dist %.1f · m1 +%d · pv %d -> %d", dist, DIAG.m1 - m0, before, after))
+        end)
+    end, 3)
+
     button(c2, "Rassembler les mobs (visuel)", function()
         local r = root()
         if not r then return end
@@ -941,7 +1049,7 @@ do
             end
         end
         note("mobs rassembles (cote client)")
-    end, 2)
+    end, 4)
 end
 
 do
@@ -949,7 +1057,7 @@ do
     local c = card(p, "AUTO QUETE")
     pill(c, "Prendre et suivre les quetes", "autoQuest", 1)
     pill(c, "Repeter la quete", "repeatQuest", 2)
-    label(c, okItems and "Liste Items chargee" or "Liste Items indisponible", okItems and Color3.fromRGB(110, 200, 140) or Color3.fromRGB(230, 130, 130), 3)
+    label(c, okItems and "Liste Items chargee" or "Liste Items indisponible", okItems and GOOD or BAD, 3)
 
     local c2 = card(p, "QUETES")
     local list = Instance.new("Frame")
@@ -968,8 +1076,8 @@ do
         shown += 1
         local b = button(list, q.name .. "  ·  niv " .. q.lvl .. "  ·  " .. q.target, function()
             scan()
-            takeQuest(q.name)
-            note("quete : " .. q.name)
+            local okq = takeQuest(q.name)
+            note("quete " .. q.name .. " : " .. (okq and "prise" or "refusee"))
         end, shown)
         b.TextSize = 10
         b.Size = UDim2.new(1, 0, 0, 22)
@@ -1014,8 +1122,8 @@ do
     local c2 = card(p, "DIVERS")
     pill(c2, "ESP mobs", "esp", 1)
     button(c2, "Respawn", function()
-        local ok = pcall(function() LP:LoadCharacter() end)
-        if not ok then
+        local okr = pcall(function() LP:LoadCharacter() end)
+        if not okr then
             local _, h = char()
             if h then pcall(function() h.Health = 0 end) end
         end
@@ -1024,42 +1132,62 @@ end
 
 do
     local p = PAGES.info
-    local c = card(p, "ETAT")
-    local lv = label(c, "niveau : —", TXT, 1)
-    local hp = label(c, "pv : —", TXT, 2)
-    local mb = label(c, "mobs : —", TXT, 3)
-    local ow = label(c, "possede : —", TXT, 4)
-    local zn = label(c, "zone : —", TXT, 5)
-    local cq = label(c, "quete : —", TXT, 6)
+    local c = card(p, "REQUETES")
+    local rq = label(c, "—", TXT, 1)
+
+    local c0 = card(p, "ETAT")
+    local lv = label(c0, "niveau : —", TXT, 1)
+    local hp = label(c0, "pv : —", TXT, 2)
+    local mb = label(c0, "mobs : —", TXT, 3)
+    local ow = label(c0, "possede : —", TXT, 4)
+    local zn = label(c0, "zone : —", TXT, 5)
+    local cq = label(c0, "quete : —", TXT, 6)
+
+    local d = card(p, "DIAGNOSTIC")
+    local dl = label(d, "—", Color3.fromRGB(150, 155, 165), 1)
 
     task.spawn(function()
         while alive() do
             task.wait(0.5)
-            lv.Text = "niveau : " .. level()
-            local _, h = char()
-            hp.Text = "pv : " .. (h and (math.floor(h.Health) .. "/" .. math.floor(h.MaxHealth)) or "—")
-            mb.Text = "mobs : " .. #MOBS
-            local n = 0
-            if isNetworkOwner then
-                for _, m in ipairs(MOBS) do
-                    local part = ownerPart(m)
-                    local own = false
-                    if part then pcall(function() own = isNetworkOwner(part) end) end
-                    if own then n += 1 end
+            pcall(function()
+                local bad = {}
+                if DIAG.atk ~= "ok" then bad[#bad + 1] = "attack" end
+                if DIAG.tp ~= "ok" then bad[#bad + 1] = "tp" end
+                if DIAG.qt ~= "ok" then bad[#bad + 1] = "quete" end
+                if DIAG.items ~= "ok" then bad[#bad + 1] = "items" end
+                if DIAG.iown ~= "ok" then bad[#bad + 1] = "owner" end
+                rq.Text = (#bad == 0) and "toutes les requetes resolues"
+                    or ("manquantes : " .. table.concat(bad, ", "))
+                rq.TextColor3 = (#bad == 0) and GOOD or BAD
+
+                lv.Text = "niveau : " .. level()
+                local _, h = char()
+                hp.Text = "pv : " .. (h and (math.floor(h.Health) .. "/" .. math.floor(h.MaxHealth)) or "—")
+                mb.Text = "mobs : " .. #MOBS .. " / " .. #ALL
+                local n = 0
+                if isNetworkOwner then
+                    for _, m in ipairs(MOBS) do
+                        local part = ownerPart(m)
+                        local own = false
+                        if part then pcall(function() own = isNetworkOwner(part) end) end
+                        if own then n += 1 end
+                    end
                 end
-            end
-            ow.Text = "possede : " .. n
-            local z = workspace:FindFirstChild("SaveZone")
-            local zp = z and z:FindFirstChild("SaveZonepart")
-            local r = root()
-            if zp and r then
-                local d = (zp.Position - r.Position).Magnitude
-                zn.Text = "zone : " .. math.floor(d) .. " studs" .. (d < 277 and "  (dans la zone)" or "")
-                zn.TextColor3 = d < 277 and Color3.fromRGB(230, 170, 90) or TXT
-            else
-                zn.Text = "zone : —"
-            end
-            cq.Text = "quete : " .. (activeQuest() or "aucune")
+                ow.Text = "possede : " .. n
+                local z = workspace:FindFirstChild("SaveZone")
+                local zp = z and z:FindFirstChild("SaveZonepart")
+                local r = root()
+                if zp and r then
+                    local dd = (zp.Position - r.Position).Magnitude
+                    zn.Text = "zone : " .. math.floor(dd) .. " studs" .. (dd < 277 and "  (dans la zone)" or "")
+                    zn.TextColor3 = dd < 277 and Color3.fromRGB(230, 170, 90) or TXT
+                else
+                    zn.Text = "zone : —"
+                end
+                cq.Text = "quete : " .. (activeQuest() or "aucune")
+                dl.Text = string.format("scan %d · cible %s (%d) · m1 %d · kills %d · %s",
+                    DIAG.scans, DIAG.target, DIAG.dist, DIAG.m1, DIAG.kill, DIAG.err)
+            end)
         end
     end)
 end
@@ -1095,18 +1223,20 @@ end)
 task.spawn(function()
     while alive() do
         task.wait(0.5)
-        banner.Text = "NIVEAU " .. level()
-        if os.clock() < statusUntil then continue end
-        local r = root()
-        local z = workspace:FindFirstChild("SaveZone")
-        local zp = z and z:FindFirstChild("SaveZonepart")
-        if zp and r then
-            local d = (zp.Position - r.Position).Magnitude
-            zone.Text = (d < 277 and "zone de sauvegarde · " or "hors zone · ") .. math.floor(d) .. " studs"
-            zone.TextColor3 = d < 277 and Color3.fromRGB(230, 170, 90) or Color3.fromRGB(120, 125, 135)
-        else
-            zone.Text = "hors zone"
-        end
+        pcall(function()
+            banner.Text = "NIVEAU " .. level()
+            if os.clock() < statusUntil then return end
+            local r = root()
+            local z = workspace:FindFirstChild("SaveZone")
+            local zp = z and z:FindFirstChild("SaveZonepart")
+            if zp and r then
+                local dd = (zp.Position - r.Position).Magnitude
+                zone.Text = (dd < 277 and "zone de sauvegarde · " or "hors zone · ") .. math.floor(dd) .. " studs"
+                zone.TextColor3 = dd < 277 and Color3.fromRGB(230, 170, 90) or Color3.fromRGB(120, 125, 135)
+            else
+                zone.Text = "hors zone"
+            end
+        end)
     end
 end)
 
