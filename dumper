@@ -1,5 +1,5 @@
 -- ============================================================
---  WL2 SONDE v1 — zone safe / téléport / autorité / validation
+--  WL2 SONDE v2 — capacités / remotes / constantes / zone / TP / autorité
 -- ============================================================
 local Players    = game:GetService("Players")
 local RS         = game:GetService("ReplicatedStorage")
@@ -13,11 +13,12 @@ local function say(...)
     if n % 100 == 0 then task.wait() end
 end
 local function head(t) say(("\n===== %s ====="):format(t)) end
+local function has(f) return type(rawget(_G, f)) == "function" end
 
-local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
-local QT    = workspace:FindFirstChild("QuestTarget")
-local Events= RS:FindFirstChild("Events")
-local Remotes=RS:FindFirstChild("Remotes")
+local CHARS  = workspace:FindFirstChild("CharactersAndNPCs")
+local QT     = workspace:FindFirstChild("QuestTarget")
+local Events = RS:FindFirstChild("Events")
+local Remotes= RS:FindFirstChild("Remotes")
 local Attack = Remotes and Remotes:FindFirstChild("Attack")
 
 local ch = LP.Character
@@ -27,136 +28,195 @@ if not myRoot then warn("pas de HumanoidRootPart") return end
 local ORIGIN = myRoot.CFrame
 
 -- ------------------------------------------------------------
-head("A. ZONE SAFE")
+head("A. CAPACITÉS DE L'EXECUTOR")
 -- ------------------------------------------------------------
-say("attributs joueur contenant safe/zone :")
-local found = false
-for k, v in pairs(LP:GetAttributes()) do
-    if tostring(k):lower():find("safe") or tostring(k):lower():find("zone") then
-        say(("  %s = %s (%s)"):format(k, tostring(v), typeof(v)))
-        found = true
-    end
+for _, f in ipairs({"decompile","getscriptbytecode","getconstants","getnilinstances","getloadedmodules",
+                    "getscripts","hookfunction","hookmetamethod","getnamecallmethod","getrawmetatable",
+                    "setreadonly","getconnections","firesignal","firetouchinterest","queue_on_teleport",
+                    "setclipboard","getcallbackvalue","getcustomasset","writefile"}) do
+    say(("  %-20s %s"):format(f, has(f) and "OUI" or "non"))
 end
-if not found then say("  aucun") end
-
-say("attribut SafeZone : " .. tostring(LP:GetAttribute("SafeZone")) .. " (" .. typeof(LP:GetAttribute("SafeZone")) .. ")")
-
-local nhud = LP.PlayerGui:FindFirstChild("NHUD")
-local szText = nhud and nhud:FindFirstChild("SafeZoneText", true)
-say("NHUD.SafeZoneText : " .. (szText and ("visible=" .. tostring(szText.Visible) .. " texte=" .. szText.Text) or "absent"))
-
-local szPart = workspace:FindFirstChild("SafeZone")
-say("workspace.SafeZone : " .. (szPart and (szPart.ClassName .. " taille=" .. tostring(szPart.Size) .. " pos=" .. tostring(szPart.Position)) or "absent"))
-
-say("descendants de Workspace nommés safe/zone (max 40) :")
-local c = 0
-for _, d in ipairs(workspace:GetDescendants()) do
-    local nm = d.Name:lower()
-    if nm:find("safezone") or nm:find("safe zone") or nm:find("_safe") then
-        say(("  %s [%s] %s"):format(d:GetFullName(), d.ClassName, d:IsA("BasePart") and tostring(d.Position) or ""))
-        c = c + 1
-        if c >= 40 then break end
-    end
-end
-if c == 0 then say("  aucun") end
 
 -- ------------------------------------------------------------
-head("B. TÉLÉPORTS EXISTANTS")
+head("B. INSTANCES NON PARENTÉES")
 -- ------------------------------------------------------------
-if Events then
-    say("événements nommés TP/Teleport :")
-    local any = false
-    for _, e in ipairs(Events:GetChildren()) do
-        if e.Name:lower():find("tp") or e.Name:lower():find("teleport") then
-            say("  " .. e.Name .. " [" .. e.ClassName .. "]")
-            any = true
+if has("getnilinstances") then
+    local ok, list = pcall(getnilinstances)
+    if ok and type(list) == "table" then
+        local mobs, remotes = 0, 0
+        for _, i in ipairs(list) do
+            if i:FindFirstChildOfClass("Humanoid") then mobs = mobs + 1 end
+            if i:IsA("RemoteEvent") or i:IsA("RemoteFunction") then remotes = remotes + 1 end
         end
+        say(("total %d · avec Humanoid %d · remotes %d"):format(#list, mobs, remotes))
+    else
+        say("échec")
     end
-    if not any then say("  aucun") end
+else
+    say("indisponible")
 end
 
-say("arguments TPNPC trouvés dans les sources :")
-local dests = {}
-for _, root in ipairs({game:GetService("ReplicatedStorage"), game:GetService("StarterPlayer"), LP.PlayerScripts, LP.PlayerGui}) do
-    for _, s in ipairs(root:GetDescendants()) do
-        if s:IsA("LuaSourceContainer") then
-            local ok, txt = pcall(function() return decompile(s) end)
-            if ok and type(txt) == "string" then
-                for a in txt:gmatch('TPNPC:FireServer%("([^"]+)"') do
-                    dests[a] = (dests[a] or 0) + 1
+-- ------------------------------------------------------------
+head("C. CONSTANTES DE SCRIPTS (TP / SAFE / ZONE)")
+-- ------------------------------------------------------------
+if has("getconstants") then
+    local seen, hits = {}, {}
+    for _, root in ipairs({RS, game:GetService("StarterPlayer"), LP.PlayerScripts, LP.PlayerGui}) do
+        for _, s in ipairs(root:GetDescendants()) do
+            if s:IsA("LuaSourceContainer") then
+                local ok, fn = pcall(function() return s end)
+                if ok then
+                    local ok2, tbl = pcall(getconstants, fn)
+                    if ok2 and type(tbl) == "table" then
+                        for _, v in pairs(tbl) do
+                            if type(v) == "string" and #v > 2 and #v < 80 then
+                                local low = v:lower()
+                                if low:find("tp") or low:find("safe") or low:find("zone") or low:find("teleport") then
+                                    if not seen[v] then
+                                        seen[v] = true
+                                        hits[#hits+1] = ("  %-40s <- %s"):format(v, s:GetFullName())
+                                    end
+                                end
+                            end
+                        end
+                    end
                 end
             end
         end
+        task.wait()
     end
-    task.wait()
+    say(("constantes retenues : %d"):format(#hits))
+    for i = 1, math.min(#hits, 120) do say(hits[i]) end
+else
+    say("getconstants indisponible")
 end
-for k, v in pairs(dests) do say(("  %s (x%d)"):format(k, v)) end
-if next(dests) == nil then say("  aucun") end
 
 -- ------------------------------------------------------------
-head("C. AUTORITÉ SUR LE PERSONNAGE")
+head("D. ZONE SAFE")
 -- ------------------------------------------------------------
-say("propriétaire réseau du HRP joueur : " .. tostring(myRoot:GetNetworkOwner()))
-say("Anchored : " .. tostring(myRoot.Anchored) .. " · Humanoid.RootPart : " .. tostring(myHum and myHum.RootPart))
+for k, v in pairs(LP:GetAttributes()) do
+    if tostring(k):lower():find("safe") or tostring(k):lower():find("zone") then
+        say(("  attribut %s = %s"):format(k, tostring(v)))
+    end
+end
+say("SafeZone : " .. tostring(LP:GetAttribute("SafeZone")))
+local nhud = LP.PlayerGui:FindFirstChild("NHUD")
+local st = nhud and nhud:FindFirstChild("SafeZoneText", true)
+say("NHUD.SafeZoneText : " .. (st and ("visible=" .. tostring(st.Visible) .. " / " .. st.Text) or "absent"))
+
+local parts = {}
+for _, d in ipairs(workspace:GetDescendants()) do
+    local nm = d.Name:lower()
+    if d:IsA("BasePart") and (nm:find("safe") or nm:find("zone")) then parts[#parts+1] = d end
+end
+say(("parts safe/zone : %d"):format(#parts))
+for i = 1, math.min(#parts, 20) do
+    local p = parts[i]
+    say(("  %s taille=%s pos=%s"):format(p:GetFullName(), tostring(p.Size), tostring(p.Position)))
+end
 
 -- ------------------------------------------------------------
-head("D. TEST DES MÉTHODES DE DÉPLACEMENT")
+head("E. CATALOGUE DE REMOTES")
 -- ------------------------------------------------------------
-local TARGET = myRoot.CFrame * CFrame.new(0, 0, -220)
+local catalog = {}
+for _, folder in ipairs({Events, Remotes}) do
+    if folder then
+        for _, r in ipairs(folder:GetDescendants()) do
+            if r:IsA("RemoteEvent") or r:IsA("RemoteFunction") or r:IsA("UnreliableRemoteEvent") then
+                catalog[r] = { name = r:GetFullName(), out = 0, args = "" }
+            end
+        end
+    end
+end
+local ccount = 0
+for _ in pairs(catalog) do ccount = ccount + 1 end
+say(("remotes catalogués : %d"):format(ccount))
 
-local function drift()
-    task.wait(1.5)
-    local r = ch and ch:FindFirstChild("HumanoidRootPart")
-    if not r then return "HRP perdu" end
-    return ("écart %.1f studs"):format((r.Position - TARGET.Position).Magnitude)
+-- ------------------------------------------------------------
+head("F. TÉLÉPORT — 5 MÉTHODES, DÉRIVE À 0,2 / 1 / 3 s")
+-- ------------------------------------------------------------
+local TARGET = myRoot.CFrame * CFrame.new(0, 0, -200)
+
+local function driftAt()
+    local out = {}
+    for _, t in ipairs({0.2, 0.8, 2.0}) do
+        task.wait(t)
+        local r = ch and ch:FindFirstChild("HumanoidRootPart")
+        if not r then out[#out+1] = "HRP perdu" break end
+        out[#out+1] = ("%.0f"):format((r.Position - TARGET.Position).Magnitude)
+    end
+    return table.concat(out, " / ")
 end
 
 local function restore()
     local r = ch and ch:FindFirstChild("HumanoidRootPart")
-    if r then r.CFrame = ORIGIN end
+    if r then
+        r.Anchored = true
+        r.CFrame = ORIGIN
+        task.wait(0.15)
+        r.Anchored = false
+    end
     task.wait(1.2)
 end
 
-say("cible du test : 220 studs devant · origine " .. tostring(ORIGIN.Position))
+say("origine " .. tostring(ORIGIN.Position) .. " · cible " .. tostring(TARGET.Position))
 
 say("1) HumanoidRootPart.CFrame")
 myRoot.CFrame = TARGET
-say("   -> " .. drift())
+say("   écart : " .. driftAt())
 restore()
 
 say("2) Character:PivotTo")
 ch:PivotTo(TARGET)
-say("   -> " .. drift())
+say("   écart : " .. driftAt())
 restore()
 
 say("3) CFrame + ChangeState(Physics)")
 myRoot.CFrame = TARGET
 if myHum then myHum:ChangeState(Enum.HumanoidStateType.Physics) end
-say("   -> " .. drift())
+say("   écart : " .. driftAt())
 if myHum then myHum:ChangeState(Enum.HumanoidStateType.GettingUp) end
 restore()
 
-say("4) Humanoid:MoveTo (marche, 3 s)")
+say("4) HRP ancré -> CFrame -> désancré")
+myRoot.Anchored = true
+myRoot.CFrame = TARGET
+task.wait(0.1)
+myRoot.Anchored = false
+say("   écart : " .. driftAt())
+restore()
+
+say("5) Humanoid:MoveTo (marche 3 s)")
 if myHum then myHum:MoveTo(TARGET.Position) end
 task.wait(3)
 local rr = ch and ch:FindFirstChild("HumanoidRootPart")
-say("   -> " .. (rr and ("parcouru %.1f studs"):format((rr.Position - ORIGIN.Position).Magnitude) or "HRP perdu"))
+say("   parcouru : " .. (rr and ("%.0f"):format((rr.Position - ORIGIN.Position).Magnitude) or "HRP perdu"))
 restore()
 
+if has("queue_on_teleport") then
+    say("6) queue_on_teleport : disponible (à tester par un TPNPC réel)")
+else
+    say("6) queue_on_teleport : indisponible")
+end
+
 -- ------------------------------------------------------------
-head("E. MOBS — RACINE ET AUTORITÉ")
+head("G. MOBS — RACINE / AUTORITÉ / DISTANCE CIBLE")
 -- ------------------------------------------------------------
-if not CHARS then warn("CharactersAndNPCs absent") else
-    local total, withHRP, clientOwned = 0, 0, 0
+if CHARS then
+    local total, hrpN, clientOwned, nilCount = 0, 0, 0, 0
     for _, m in ipairs(CHARS:GetChildren()) do
         local h = m:FindFirstChildOfClass("Humanoid")
         if h and m ~= ch then
             total = total + 1
             local hrp = m:FindFirstChild("HumanoidRootPart")
             local part = m.PrimaryPart or hrp
-            local owner = hrp and tostring(hrp:GetNetworkOwner()) or "n/a"
-            if hrp then withHRP = withHRP + 1 end
-            if hrp and hrp:GetNetworkOwner() == LP then clientOwned = clientOwned + 1 end
+            local owner = "n/a"
+            if hrp then
+                hrpN = hrpN + 1
+                local ok, o = pcall(function() return hrp:GetNetworkOwner() end)
+                owner = ok and tostring(o) or "err"
+                if ok and o == LP then clientOwned = clientOwned + 1 end
+            end
             local nearest = "?"
             if QT and part then
                 local bd = math.huge
@@ -168,16 +228,18 @@ if not CHARS then warn("CharactersAndNPCs absent") else
                 end
                 nearest = ("%.0f"):format(bd)
             end
-            say(("%-32s HP=%d/%d PrimaryPart=%s HRP=%s owner=%s anchor=%s distTarget=%s"):format(
-                m.Name, h.Health, h.MaxHealth, m.PrimaryPart and m.PrimaryPart.Name or "non",
-                hrp and "oui" or "NON", owner, part and tostring(part.Anchored) or "?", nearest))
+            say(("%-32s HP=%d owner=%s anchor=%s HRP=%s distCible=%s"):format(
+                m.Name, h.Health, owner, part and tostring(part.Anchored) or "?",
+                hrp and "oui" or "NON", nearest))
         end
     end
-    say(("bilan : %d mobs · %d avec HRP · %d possédés par le client"):format(total, withHRP, clientOwned))
+    say(("bilan : %d mobs · %d HRP · %d possédés client"):format(total, hrpN, clientOwned))
+else
+    say("CharactersAndNPCs absent")
 end
 
 -- ------------------------------------------------------------
-head("F. VALIDATION DES COUPS")
+head("H. VALIDATION DES COUPS")
 -- ------------------------------------------------------------
 if Attack and CHARS then
     local best, bd = nil, math.huge
@@ -189,10 +251,9 @@ if Attack and CHARS then
             if d < bd then bd, best = d, m end
         end
     end
-
     local hi = LP.PlayerGui:FindFirstChild("HitIndicator")
     local hc = hi and hi:FindFirstChild("HitCount", true)
-    say("HitIndicator.HitCount : " .. (hc and ("trouvé, valeur " .. hc.Value) or "absent"))
+    say("HitCount : " .. (hc and ("présent (" .. hc.Value .. ")") or "absent"))
 
     if not best then
         say("aucun mob avec HRP")
@@ -201,7 +262,7 @@ if Attack and CHARS then
         local hrp = best:FindFirstChild("HumanoidRootPart")
         local tool = ch and ch:FindFirstChildOfClass("Tool")
         local wname = tool and tool.Name or "Katana"
-        say(("cible : %s à %.0f studs · arme %s"):format(best.Name, bd, wname))
+        say(("cible %s à %.0f studs · arme %s"):format(best.Name, bd, wname))
 
         local pinning = true
         local anchor = myRoot.CFrame * CFrame.new(0, 0, -4)
@@ -222,7 +283,7 @@ if Attack and CHARS then
                 Attack:FireServer("M1", wname, false)
                 task.wait(0.5)
             end
-            say(("  distance %2d : delta HP %d · HitCount %s -> %s"):format(
+            say(("  %2d studs : delta HP %d · HitCount %s -> %s"):format(
                 dist, b - h.Health, tostring(b0), tostring(hc and hc.Value or -1)))
         end
 
@@ -232,37 +293,61 @@ if Attack and CHARS then
 end
 
 -- ------------------------------------------------------------
-head("G. ARGUMENTS DU REMOTE D'ATTAQUE")
+head("I. CAPTURE DE TOUS LES REMOTES SORTANTS")
 -- ------------------------------------------------------------
-if Attack and hookfunction then
-    local old = Attack.FireServer
-    local orig
+if has("hookmetamethod") and has("getrawmetatable") and has("getnamecallmethod") then
+    local mt = getrawmetatable(game)
+    local old = mt.__namecall
     local ok = pcall(function()
-        orig = hookfunction(old, function(self, ...)
-            local a = table.pack(...)
-            local out = {}
-            for i = 1, a.n do
-                local v = a[i]
-                out[i] = typeof(v) == "table" and "table" or tostring(v)
+        setreadonly(mt, false)
+        mt.__namecall = newcclosure(function(self, ...)
+            local m = getnamecallmethod()
+            if m == "FireServer" or m == "InvokeServer" then
+                local e = catalog[self]
+                if e then
+                    e.out = e.out + 1
+                    local a = table.pack(...)
+                    local parts = {}
+                    for i = 1, math.min(a.n, 5) do
+                        parts[i] = typeof(a[i]) == "table" and "table" or tostring(a[i])
+                    end
+                    e.args = table.concat(parts, " | ")
+                end
             end
-            say("  Attack <- " .. table.concat(out, " | "))
-            return orig(self, ...)
+            return old(self, ...)
         end)
+        setreadonly(mt, true)
     end)
+
     if ok then
-        say("hook posé — TAPE DES M1 MAINTENANT (12 s)")
-        for i = 12, 1, -1 do
-            if i % 3 == 0 then say(("  ... %ds"):format(i)) end
+        say("hook posé — 20 s : prends une quête, téléporte-toi par un PNJ, tape des M1")
+        for i = 20, 1, -1 do
+            if i % 5 == 0 then say(("  ... %ds"):format(i)) end
             task.wait(1)
         end
-        pcall(function() hookfunction(old, orig) end)
+        pcall(function()
+            setreadonly(mt, false)
+            mt.__namecall = old
+            setreadonly(mt, true)
+        end)
         say("hook retiré")
     else
-        say("hookfunction indisponible")
+        say("hook refusé")
     end
 else
-    say("hookfunction indisponible")
+    say("hookmetamethod indisponible")
 end
+
+head("APPELS OBSERVÉS")
+local list = {}
+for r, e in pairs(catalog) do
+    if e.out > 0 then list[#list+1] = e end
+end
+table.sort(list, function(a, b) return a.out > b.out end)
+for _, e in ipairs(list) do
+    say(("%-52s x%-4d %s"):format(e.name, e.out, e.args))
+end
+if #list == 0 then say("aucun appel capturé") end
 
 myRoot.CFrame = ORIGIN
 head("FIN DE SONDE")
