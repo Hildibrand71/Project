@@ -1,180 +1,301 @@
---[[ VL2 DUMPER — à lancer avec Potassium
-     Écrit dans vl2_dump/ et copie le résumé au presse-papiers ]]
+--[[ VL2 DUMPER TOTAL — Potassium
+     Phase 1 : scripts    Phase 2 : données    Phase 3 : mesures
+     Écrit vl2_dump/ + presse-papiers ]]
 
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
 local WS = game:GetService("Workspace")
+local Run = game:GetService("RunService")
 local PLR = Players.LocalPlayer
+local PG = PLR:FindFirstChildOfClass("PlayerGui")
 
 local OUT = "vl2_dump"
 pcall(function() if not isfolder(OUT) then makefolder(OUT) end end)
 
-local function safeName(s)
-    return (tostring(s):gsub("[^%w_%-%. ]", "_"):sub(1, 55))
-end
+local MAX_FILE = 400000
+local CTX = 2
+local MAX_HITS = 50
 
-local KEYWORDS = {
-    "QuestTake", "QuestQuit", "QuestMobs", "QuestTarget", "MultiQuestTake",
-    "Quest", "Attack", "MaxHealth", "Req", "Kill", "TPNPC", "Damage",
-}
+local function safeName(s) return (tostring(s):gsub("[^%w_%-%. ]", "_"):sub(1, 70)) end
 
-local function interesting(src)
-    local hits = {}
-    for line in src:gmatch("[^\n]+") do
-        local low = line:lower()
-        for _, k in ipairs(KEYWORDS) do
-            if low:find(k:lower(), 1, true) then
-                hits[#hits + 1] = line:match("^%s*(.-)%s*$"):sub(1, 220)
-                break
-            end
-        end
-        if #hits > 120 then break end
-    end
-    return hits
-end
+local S = {}
+local function w(...) for _, v in ipairs({ ... }) do S[#S + 1] = tostring(v) end end
+local function title(t) w("", "===== " .. t .. " =====") end
 
-local function getSource(s)
-    local ok, d = pcall(function() return decompile(s) end)
-    if ok and typeof(d) == "string" and #d > 0 then return d, "decompile" end
-    local ok2, b = pcall(function() return getscriptbytecode(s) end)
-    if ok2 and typeof(b) == "string" and #b > 0 then
-        local ok3, t = pcall(function() return dumpstring(b) end)
-        if ok3 and typeof(t) == "string" and #t > 0 then return t, "dumpstring" end
-        return nil, "bytecode " .. #b
-    end
-    if s.Source and #s.Source > 0 then return s.Source, "source" end
-    return nil, "vide"
-end
-
-print("[DUMP] collecte des scripts...")
+-- ============================================================ 1. SCRIPTS
+title("PHASE 1 — SCRIPTS")
 local scripts = {}
 local okAll, all = pcall(function() return getscripts() end)
 if okAll and typeof(all) == "table" then
-    for _, s in next, all do
-        if typeof(s) == "Instance" then scripts[#scripts + 1] = s end
-    end
+    for _, s in next, all do if typeof(s) == "Instance" then scripts[#scripts + 1] = s end end
 end
 if #scripts == 0 then
     for _, d in next, game:GetDescendants() do
-        if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript") then
-            scripts[#scripts + 1] = d
-        end
+        if d:IsA("Script") or d:IsA("LocalScript") or d:IsA("ModuleScript") then scripts[#scripts + 1] = d end
     end
 end
-print("[DUMP] scripts trouvés : " .. #scripts)
+w("scripts : " .. #scripts)
 
-local summary = {
-    "=== VL2 DUMP ===",
-    "date : " .. os.date("%Y-%m-%d %H:%M"),
-    "scripts : " .. #scripts,
-    "",
-}
+local function getSource(s)
+    local ok, d = pcall(function() return decompile(s) end)
+    if ok and typeof(d) == "string" and #d > 0 then return d end
+    local ok2, b = pcall(function() return getscriptbytecode(s) end)
+    if ok2 and typeof(b) == "string" and #b > 0 then
+        local ok3, t = pcall(function() return dumpstring(b) end)
+        if ok3 and typeof(t) == "string" and #t > 0 then return t end
+    end
+    if s.Source and #s.Source > 0 then return s.Source end
+    return nil
+end
 
--- ---- remotes
-summary[#summary + 1] = "--- REMOTES ---"
-for _, fname in ipairs({ "Remotes", "Events" }) do
-    local f = RS:FindFirstChild(fname)
-    if f then
-        for _, d in next, f:GetDescendants() do
-            if d:IsA("RemoteEvent") or d:IsA("RemoteFunction") then
-                summary[#summary + 1] = d:GetFullName() .. " [" .. d.ClassName .. "]"
+local cache, done, failed = {}, 0, 0
+for i, s in ipairs(scripts) do
+    if s.Parent then
+        local src = getSource(s)
+        if src then
+            if #src > MAX_FILE then src = src:sub(1, MAX_FILE) .. "\n--[tronqué]" end
+            cache[s] = src
+            pcall(function() writefile(OUT .. "/" .. i .. "_" .. safeName(s:GetFullName()) .. ".txt", src) end)
+            done += 1
+        else failed += 1 end
+    end
+    if i % 8 == 0 then print(string.format("[DUMP] %d/%d", i, #scripts)) task.wait() end
+end
+w(string.format("décompilés : %d · échecs : %d", done, failed))
+
+local function ctx(src, kw, maxHits)
+    local lines, out, n = {}, {}, 0
+    for l in (src .. "\n"):gmatch("(.-)\n") do lines[#lines + 1] = l end
+    for i, l in ipairs(lines) do
+        if l:lower():find(kw:lower(), 1, true) then
+            for j = math.max(1, i - CTX), math.min(#lines, i + CTX) do
+                out[#out + 1] = (j == i and ">>" or "  ") .. string.format("%5d| ", j) .. lines[j]:sub(1, 300)
             end
+            out[#out + 1] = ""
+            n += 1
+            if n >= (maxHits or MAX_HITS) then break end
+        end
+    end
+    return out
+end
+
+local function dumpTree(inst, depth, maxDepth)
+    local pad = string.rep("  ", depth)
+    local extra = ""
+    if inst:IsA("ValueBase") then extra = " = " .. tostring(inst.Value) end
+    if inst:IsA("TextLabel") or inst:IsA("TextButton") or inst:IsA("TextBox") then extra = ' "' .. inst.Text:sub(1, 80) .. '"' end
+    if inst:IsA("Humanoid") then extra = string.format(" HP=%s/%s", inst.Health, inst.MaxHealth) end
+    w(pad .. inst.Name .. " [" .. inst.ClassName .. "]" .. extra)
+    for k, v in next, inst:GetAttributes() do w(pad .. "  @" .. k .. " = " .. tostring(v)) end
+    if depth < maxDepth then
+        for _, c in next, inst:GetChildren() do dumpTree(c, depth + 1, maxDepth) end
+    end
+end
+
+local function readModule(path, keys, full)
+    local node = RS
+    for part in path:gmatch("[^%.]+") do node = node and node:FindFirstChild(part) end
+    if not node then w("module absent : " .. path) return end
+    local ok, mod = pcall(require, node)
+    if not ok then w("require KO : " .. tostring(mod)) return end
+    if full then return mod end
+    if type(mod) ~= "table" then return end
+    for _, k in ipairs(keys) do if mod[k] ~= nil then w(k .. " = " .. tostring(mod[k])) end end
+end
+
+-- ============================================================ 2. MODULES
+title("PHASE 2 — MODULES")
+local items = readModule("Modules.Items", {}, true)
+if type(items) == "table" and type(items.Info) == "table" then
+    for i = 1, 12 do
+        local e = items.Info["Quest Dummy " .. i]
+        if e then
+            local p = {}
+            for k, v in next, e do if type(v) ~= "table" then p[#p + 1] = k .. "=" .. tostring(v) end end
+            w(("Quest Dummy %d : %s"):format(i, table.concat(p, " ")))
+        end
+    end
+    for i = 1, 28 do
+        local e = items.Info["Quest Boss Dummy " .. i]
+        if e then
+            local p = {}
+            for k, v in next, e do if type(v) ~= "table" then p[#p + 1] = k .. "=" .. tostring(v) end end
+            w(("Quest Boss Dummy %d : %s"):format(i, table.concat(p, " ")))
+        end
+    end
+    local n = 0
+    for name, e in next, items.Info do
+        if type(e) == "table" and (e.Damage or e.Skills) and n < 30 then
+            n += 1
+            local p = {}
+            for k, v in next, e do if type(v) ~= "table" then p[#p + 1] = k .. "=" .. tostring(v) end end
+            w(name .. " : " .. table.concat(p, " "))
+        end
+    end
+end
+readModule("GlobalConfig", { "MaxPlayerLevel", "MaxLevel", "StatCaps" })
+readModule("Modules.Prestige", { "DamagePerPrestige", "DamageCap", "LevelPerPrestige" })
+readModule("Modules.BladeColors", { "DamageVsDemons", "DamageVsNonDemons", "DamageVsAll" })
+
+title("JOUEUR")
+dumpTree(PLR, 0, 3)
+
+title("UI")
+if PG then
+    for _, d in next, PG:GetDescendants() do
+        if d:IsA("TextLabel") and d.Text:find("%d") then
+            local p = d.AbsolutePosition
+            w(string.format("[%d,%d] %s : %s", math.floor(p.X), math.floor(p.Y), d:GetFullName():sub(1, 90), d.Text:sub(1, 60)))
         end
     end
 end
 
--- ---- niveau requis réel sur chaque NPC
-summary[#summary + 1] = ""
-summary[#summary + 1] = "--- NPC DE QUÊTE / NIVEAU REQUIS ---"
-local talk = WS:FindFirstChild("TalkNPC")
-if talk then
-    for _, m in next, talk:GetChildren() do
-        local texts = {}
-        for _, d in next, m:GetDescendants() do
-            if d:IsA("TextLabel") and d.Text ~= "" then texts[#texts + 1] = d.Text end
-        end
-        summary[#summary + 1] = m.Name .. " | " .. table.concat(texts, " / ")
-    end
-else
-    summary[#summary + 1] = "TalkNPC absent"
-end
+title("QUETES / CIBLES")
+local qt = WS:FindFirstChild("QuestTarget")
+if qt then for _, m in next, qt:GetChildren() do dumpTree(m, 1, 2) end end
 
--- ---- mobs et PV max
-summary[#summary + 1] = ""
-summary[#summary + 1] = "--- MOBS / PV MAX ---"
+title("MOBS")
 local ctn = WS:FindFirstChild("CharactersAndNPCs")
+local seen = {}
 if ctn then
-    local seen = {}
     for _, m in next, ctn:GetChildren() do
         local h = m:FindFirstChildOfClass("Humanoid")
         if h then
             local key = m.Name:gsub("_%b{}", "")
             if not seen[key] then
                 seen[key] = true
-                summary[#summary + 1] = key .. " | MaxHealth=" .. tostring(h.MaxHealth)
+                local f = {}
+                for _, k in ipairs({ "DC", "isBlocking", "BlockBar", "Target", "canAttack", "Idle" }) do
+                    local v = m:FindFirstChild(k)
+                    if v then f[#f + 1] = k .. "=" .. tostring(v.Value) end
+                end
+                local n0 = m:FindFirstChild("HumanoidRootPart")
+                w(string.format("%s HP=%s/%s %s @ %s", key, h.Health, h.MaxHealth, table.concat(f, " "),
+                    n0 and tostring(n0.Position) or "?"))
             end
         end
     end
 end
 
--- ---- joueur
-summary[#summary + 1] = ""
-summary[#summary + 1] = "--- JOUEUR ---"
-for k, v in next, PLR:GetAttributes() do summary[#summary + 1] = "@" .. k .. " = " .. tostring(v) end
-local ls = PLR:FindFirstChild("leaderstats")
-if ls then
-    for _, v in next, ls:GetChildren() do summary[#summary + 1] = "stat " .. v.Name .. " = " .. tostring(v.Value) end
+title("APPELS DE REMOTES")
+for _, kw in ipairs({ "Attack:FireServer", "QuestTake", "QuestQuit", "TPNPC", "NeedLVL", "MaxLVL",
+                      "GetItemInfo", "TakeDamage", "Health =", "Health -", "Cooldown", "AttackSpeed",
+                      "HitCount", "Damage", "BlockBar", "DamageShare", "M1Hold", "Magnitude", "Raycast" }) do
+    w("", "----- " .. kw .. " -----")
+    for s, src in next, cache do
+        local b = ctx(src, kw)
+        if #b > 0 then w("### " .. s:GetFullName()) for _, l in ipairs(b) do w(l) end end
+    end
 end
 
--- ---- labels d'interface contenant des chiffres
-summary[#summary + 1] = ""
-summary[#summary + 1] = "--- LABELS UI (recherche du niveau) ---"
-local pg = PLR:FindFirstChildOfClass("PlayerGui")
-if pg then
-    local n = 0
-    for _, d in next, pg:GetDescendants() do
-        if d:IsA("TextLabel") and d.Visible and d.Text:find("%d") then
-            n += 1
-            if n > 80 then break end
-            local p = d.AbsolutePosition
-            summary[#summary + 1] = string.format("[%d,%d] %s : %s", math.floor(p.X), math.floor(p.Y), d.Name, d.Text:sub(1, 60))
+-- ============================================================ 3. MESURES
+title("PHASE 3 — MESURES RÉELLES")
+
+local function measure()
+    local char = PLR.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp then w("pas de personnage") return end
+    local rem = RS:FindFirstChild("Remotes")
+    local ATK = rem and rem:FindFirstChild("Attack")
+    if not ATK then w("Remote Attack absent") return end
+    local ms = PLR:FindFirstChild("Movesets")
+    local weapon = (ms and ms.Sword and ms.Sword.Value ~= "") and ms.Sword.Value or "Katana"
+
+    local mob, best = nil, 0
+    if ctn then
+        for _, m in next, ctn:GetChildren() do
+            local h = m:FindFirstChildOfClass("Humanoid")
+            if h and h.Health > 0 and h.MaxHealth > best then mob, best = m, h.MaxHealth end
         end
     end
-end
+    if not mob then w("aucun mob") return end
+    local h = mob:FindFirstChildOfClass("Humanoid")
+    local n = mob:FindFirstChild("HumanoidRootPart")
+    if not n then w("mob sans racine") return end
 
--- ---- scripts
-summary[#summary + 1] = ""
-summary[#summary + 1] = "--- SCRIPTS ET LIGNES UTILES ---"
-local done, failed, bytes = 0, 0, 0
-for i, s in ipairs(scripts) do
-    if not s.Parent then continue end
-    local src, how = getSource(s)
-    local path = safeName(s:GetFullName())
-    if src then
-        bytes += #src
-        pcall(function() writefile(OUT .. "/" .. i .. "_" .. path .. ".txt", src) end)
-        local hits = interesting(src)
-        if #hits > 0 then
-            summary[#summary + 1] = string.format("[%d] %s (%s) — %d lignes, %d utiles",
-                i, s:GetFullName(), how, #src:gsub("\n", "\n") + 1, #hits)
-            for _, h in ipairs(hits) do summary[#summary + 1] = "    " .. h end
+    w(string.format("sujet : %s (%d PV)", mob.Name, h.MaxHealth))
+    local start = hrp.CFrame
+    local function lock(pos)
+        hrp.AssemblyLinearVelocity = Vector3.zero
+        hrp.CFrame = CFrame.new(pos, Vector3.new(n.Position.X, pos.Y, n.Position.Z))
+    end
+    local function swing() pcall(function() ATK:FireServer("M1", weapon, false) end) end
+    local function away(d)
+        local v = hrp.Position - n.Position
+        v = Vector3.new(v.X, 0, v.Z)
+        if v.Magnitude < 0.5 then v = Vector3.new(0, 0, 1) end
+        return n.Position + v.Unit * d
+    end
+
+    -- portée
+    local range = {}
+    for _, d in ipairs({ 3, 5, 8, 12, 16, 22, 30 }) do
+        if h.Health <= 0 then break end
+        lock(away(d)); task.wait(0.4)
+        local before = h.Health
+        for _ = 1, 6 do swing() task.wait(0.1) end
+        task.wait(0.5)
+        local dmg = before - h.Health
+        range[#range + 1] = d
+        w(string.format("portée %d studs : %d dégâts", d, dmg))
+    end
+
+    -- dégâts par coup
+    if h.Health > 0 then
+        lock(away(4)); task.wait(0.4)
+        local before = h.Health
+        for _ = 1, 20 do swing() task.wait(0.1) end
+        task.wait(0.6)
+        local dmg = before - h.Health
+        w(string.format("20 coups : %d dégâts → %.2f par coup", dmg, dmg / 20))
+        if items and items.Info and items.Info[mob.Name] then
+            w("Damage déclaré : " .. tostring(items.Info[mob.Name].Damage))
         end
-        done += 1
-    else
-        failed += 1
-        summary[#summary + 1] = string.format("[%d] %s — ÉCHEC (%s)", i, s:GetFullName(), how)
     end
-    if i % 6 == 0 then
-        print(string.format("[DUMP] %d/%d — ok %d, échec %d", i, #scripts, done, failed))
-        task.wait()
+
+    -- cadence
+    if h.Health > 0 then
+        local t0, count, last = os.clock(), 0, h.Health
+        while os.clock() - t0 < 2 and h.Health > 0 do
+            swing(); task.wait(0.02)
+            if h.Health < last then count += 1; last = h.Health end
+        end
+        w(string.format("cadence : %d coups en 2 s (%.1f/s)", count, count / 2))
     end
+
+    -- DC et blocage
+    local dc = mob:FindFirstChild("DC")
+    if dc then
+        local before = dc.Value
+        if h.Health > 0 then
+            for _ = 1, 5 do swing() task.wait(0.1) end
+            task.wait(0.3)
+            w(string.format("DC : %s → %s", tostring(before), tostring(dc.Value)))
+        end
+    end
+    pcall(function() ATK:FireServer("Block", weapon) end)
+    task.wait(0.4)
+    w("blocage envoyé")
+
+    -- aggro
+    if h.Health > 0 then
+        for _, d in ipairs({ 10, 25, 45, 70 }) do
+            lock(away(d)); task.wait(1)
+            local a = (n.Position - hrp.Position).Magnitude
+            task.wait(1)
+            local b = (n.Position - hrp.Position).Magnitude
+            w(string.format("aggro %d studs : %s", d, (b < a - 1) and "poursuit" or "ignore"))
+        end
+    end
+
+    hrp.CFrame = start
 end
 
-summary[#summary + 1] = ""
-summary[#summary + 1] = string.format("TOTAL : %d décompilés, %d échecs, %d octets", done, failed, bytes)
+pcall(measure)
 
-local text = table.concat(summary, "\n")
-pcall(function() writefile(OUT .. "/00_RESUME.txt", text) end)
+-- ============================================================ 4. ÉCRITURE
+local text = table.concat(S, "\n")
+pcall(function() writefile(OUT .. "/00_TOTAL.txt", text) end)
 pcall(function() setclipboard(text) end)
-print("[DUMP] terminé — " .. #summary .. " lignes, copié au presse-papiers")
-print("[DUMP] fichiers complets dans le dossier " .. OUT)
+print(string.format("[DUMP] terminé : %d scripts, %d lignes de résumé", done, #S))
+print("[DUMP] presse-papiers + " .. OUT .. "/00_TOTAL.txt")
