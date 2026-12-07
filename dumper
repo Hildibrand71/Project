@@ -1,5 +1,5 @@
 -- ============================================================
---  WL2 DUMPER v5 — idem v4 + calibration hors safe zone
+--  WL2 DUMPER v6 — full
 -- ============================================================
 local Players    = game:GetService("Players")
 local RS         = game:GetService("ReplicatedStorage")
@@ -180,17 +180,17 @@ pcall(function()
     end
 
     head("QUETES / CIBLES")
-    local QT = workspace:FindFirstChild("QuestTarget")
-    if QT then
+    local QT2 = workspace:FindFirstChild("QuestTarget")
+    if QT2 then
         local qb = {}
-        dumpTree(QT, 0, qb, 3)
+        dumpTree(QT2, 0, qb, 3)
         for _, l in ipairs(qb) do say(l) end
     end
 
     head("MOBS")
-    local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
-    if CHARS then
-        for _, m in ipairs(CHARS:GetChildren()) do
+    local CH2 = workspace:FindFirstChild("CharactersAndNPCs")
+    if CH2 then
+        for _, m in ipairs(CH2:GetChildren()) do
             local h = m:FindFirstChildOfClass("Humanoid")
             if h then
                 say(("%s HP=%d/%d DC=%s isBlocking=%s BlockBar=%s Target=%s canAttack=%s Idle=%s @ %s"):format(
@@ -235,8 +235,8 @@ head("PHASE 3 — MESURES RÉELLES")
 -- ============================================================
 pcall(function()
     local Attack = RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Attack")
-    local CHARS = workspace:FindFirstChild("CharactersAndNPCs")
-    local QT = workspace:FindFirstChild("QuestTarget")
+    local CHARS  = workspace:FindFirstChild("CharactersAndNPCs")
+    local QT     = workspace:FindFirstChild("QuestTarget")
     if not Attack or not CHARS then warn("Attack ou CharactersAndNPCs manquant") return end
 
     local function tool()
@@ -345,7 +345,6 @@ pcall(function()
         return true
     end
 
-    -- calibration : 3 essais, relocalisation si rien ne passe
     local okHit = false
     for attempt = 1, 3 do
         if not alive() then pick() end
@@ -362,11 +361,14 @@ pcall(function()
         say(("relocalisation -> %.0f, %.0f, %.0f"):format(fp.X, fp.Y, fp.Z))
         if not tpPlayer(fp) then break end
     end
+
     if not okHit then
-        say("CALIBRATION ÉCHOUÉE — mesures ci-dessous non fiables")
-    else
-        say("calibration OK · cible " .. target.m.Name .. " " .. target.h.Health .. "/" .. target.h.MaxHealth)
+        pinning = false
+        pin:Disconnect()
+        say("CALIBRATION ÉCHOUÉE — mesures non fiables, sors de la zone et relance")
+        return
     end
+    say("calibration OK · cible " .. target.m.Name .. " " .. target.h.Health .. "/" .. target.h.MaxHealth)
 
     local dmgs = {}
     for i = 1, 20 do
@@ -407,12 +409,10 @@ pcall(function()
         say("UNBLOCK -> isBlocking=" .. tostring(target.m:GetAttribute("isBlocking")))
     end
 
-    pinning = false
     for _, dist in ipairs({3, 6, 10, 15, 20, 25, 30}) do
         if not alive() then break end
-        local cf = myRoot.CFrame * CFrame.new(0, 0, -dist)
-        if target.part then target.part.CFrame = cf else pcall(function() target.m:PivotTo(cf) end) end
-        task.wait(0.25)
+        anchor = myRoot.CFrame * CFrame.new(0, 0, -dist)
+        task.wait(0.35)
         local b = target.h.Health
         for _ = 1, 3 do Attack:FireServer("M1", tool(), false) task.wait(0.45) end
         say(("PORTÉE %2d: %s (delta %d)"):format(dist, (b - target.h.Health) > 0 and "TOUCHE" or "raté", b - target.h.Health))
@@ -420,7 +420,7 @@ pcall(function()
 
     for _, dist in ipairs({10, 25, 45, 70}) do
         if not alive() then break end
-        if target.part then target.part.CFrame = myRoot.CFrame * CFrame.new(0, 0, -dist) end
+        anchor = myRoot.CFrame * CFrame.new(0, 0, -dist)
         task.wait(0.4)
         say(("AGGRO %2d: canAttack=%s Idle=%s Target=%s"):format(dist,
             tostring(target.m:GetAttribute("canAttack")), tostring(target.m:GetAttribute("Idle")),
