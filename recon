@@ -1,0 +1,82 @@
+-- recon v2 : rapport structuré commité dans le repo
+local REPO = "TON_USER/rbx-autofarm"
+local OUT = {}
+local function add(k, s) if #OUT < 4000 then table.insert(OUT, k .. "\t" .. tostring(s)) end end
+local function safe(f, ...) local ok, r = pcall(f, ...) return ok and r end
+local B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+local function b64(s)
+  local o = {}
+  for i = 1, #s, 3 do
+    local a, b, c = s:byte(i, i + 2)
+    local n = a * 65536 + (b or 0) * 256 + (c or 0)
+    o[#o + 1] = B:sub(n // 65536 % 64 + 1, n // 65536 % 64 + 1)
+      .. B:sub(n // 4096 % 64 + 1, n // 4096 % 64 + 1)
+      .. B:sub(n // 64 % 64 + 1, n // 64 % 64 + 1)
+      .. B:sub(n % 64 + 1, n % 64 + 1)
+  end
+  local pad = (3 - #s % 3) % 3
+  local out = table.concat(o)
+  if pad > 0 then out = out:sub(1, -1 - pad) .. string.rep("=", pad) end
+  return out
+end
+local function commit(path, data)
+  local tok = readfile("gh_token.txt"):gsub("%s", "")
+  return request({
+    Url = "https://api.github.com/repos/" .. REPO .. "/contents/" .. path,
+    Method = "PUT",
+    Headers = {
+      ["Authorization"] = "token " .. tok,
+      ["Accept"] = "application/vnd.github+json",
+      ["User-Agent"] = "recon",
+    },
+    Body = game:GetService("HttpService"):JSONEncode({ message = "recon " .. os.time(), content = b64(data) }),
+  })
+end
+
+add("meta", "place=" .. tostring(game.PlaceId) .. " universe=" .. tostring(game.GameId))
+add("meta", "executor=" .. tostring(identifyexecutor and identifyexecutor()) .. " caps=" .. tostring(not not getconnections) .. "," .. tostring(not not request))
+
+local n = 0
+for _, d in ipairs(game:GetDescendants()) do
+  n = n + 1
+  local c = d.ClassName
+  if c == "RemoteEvent" or c == "RemoteFunction" or c == "UnreliableRemoteEvent" then
+    add("remote", d:GetFullName() .. "|" .. c)
+  elseif c == "Folder" and n < 60000 then
+    add("folder", d:GetFullName())
+  elseif c == "Model" then
+    local h = d:FindFirstChildOfClass("Humanoid")
+    if h then add("mob", d:GetFullName() .. "|hp=" .. math.floor(h.MaxHealth)) end
+  end
+  if n % 400 == 0 then task.wait() end
+end
+add("count", "descendants=" .. n)
+
+for _, d in ipairs(game:GetDescendants()) do
+  for _, t in ipairs(safe(function() return game:GetService("CollectionService"):GetTags(d) end) or {}) do
+    add("tag", d:GetFullName() .. "|" .. t)
+  end
+  if d:IsA("Model") or d:IsA("BasePart") then
+    for k, v in pairs(safe(function() return d:GetAttributes() end) or {}) do
+      add("attr", d:GetFullName() .. "|" .. k .. "=" .. tostring(v))
+    end
+  end
+end
+
+local lp = game.Players.LocalPlayer
+local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
+if hrp then
+  local before = hrp.Position
+  local target = before + Vector3.new(50, 0, 0)
+  pcall(function() hrp.CFrame = CFrame.new(target) end)
+  task.wait(1.5)
+  local after = hrp.Position
+  add("move", "test=teleport50 drift=" .. math.floor((after - target).Magnitude) .. " (0=libre, >5=serveur autoritaire)")
+end
+
+local body = table.concat(OUT, "\n")
+local path = "recon/out_" .. os.time() .. ".txt"
+local r = safe(commit, path, body)
+print("=== REÇU ===")
+print(r and r.Body or "commit échoué, fichier local : recon_last.txt")
+writefile("recon_last.txt", body)
