@@ -1,131 +1,28 @@
--- engine/beacon.lua — indicateur de vie. Ne touche à rien d'autre.
-local VERSION = "beacon v1"
-if getgenv().__Beacon then pcall(function() getgenv().__Beacon.destroy() end) end
+-- engine/beacon.lua
+if getgenv().__Beacon then pcall(function() getgenv().__Beacon:Destroy() end) end
 
 local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
-
-local function host()
-  local ok, h = pcall(gethui)
-  if ok and h then return h end
-  return Players.LocalPlayer:WaitForChild("PlayerGui")
-end
+local ok, h = pcall(gethui)
+local host = (ok and h) or Players.LocalPlayer:WaitForChild("PlayerGui")
 
 local gui = Instance.new("ScreenGui")
 gui.Name = "AutoBeacon"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 999
-gui.Parent = host()
+gui.Parent = host
+getgenv().__Beacon = gui
 
-local frame = Instance.new("Frame")
-frame.Size = UDim2.fromOffset(200, 60)
-frame.Position = UDim2.fromOffset(16, 16)
-frame.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
-frame.BackgroundTransparency = 0.12
-frame.BorderSizePixel = 0
-frame.Active = true
-frame.Parent = gui
+local label = Instance.new("TextLabel")
+label.Size = UDim2.fromOffset(220, 20)
+label.Position = UDim2.fromOffset(16, 16)
+label.BackgroundTransparency = 1
+label.Font = Enum.Font.Code
+label.TextSize = 14
+label.TextXAlignment = Enum.TextXAlignment.Left
+label.TextColor3 = Color3.fromRGB(80, 230, 140)
+label.TextStrokeTransparency = 0.5
+label.Text = "INJECTÉ"
+label.Parent = gui
 
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 6)
-corner.Parent = frame
-
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(70, 210, 130)
-stroke.Transparency = 0.45
-stroke.Parent = frame
-
-local dot = Instance.new("Frame")
-dot.Size = UDim2.fromOffset(8, 8)
-dot.Position = UDim2.fromOffset(10, 12)
-dot.BackgroundColor3 = Color3.fromRGB(70, 210, 130)
-dot.BorderSizePixel = 0
-dot.Parent = frame
-local dotCorner = Instance.new("UICorner")
-dotCorner.CornerRadius = UDim.new(1, 0)
-dotCorner.Parent = dot
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -28, 0, 16)
-title.Position = UDim2.fromOffset(24, 8)
-title.BackgroundTransparency = 1
-title.Font = Enum.Font.Code
-title.TextSize = 13
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.TextColor3 = Color3.fromRGB(235, 240, 240)
-title.Text = "AUTOFARM " .. VERSION
-title.Parent = frame
-
-local info = Instance.new("TextLabel")
-info.Size = UDim2.new(1, -20, 0, 16)
-info.Position = UDim2.fromOffset(10, 28)
-info.BackgroundTransparency = 1
-info.Font = Enum.Font.Code
-info.TextSize = 11
-info.TextXAlignment = Enum.TextXAlignment.Left
-info.TextColor3 = Color3.fromRGB(130, 200, 160)
-info.Text = "chargé"
-info.Parent = frame
-
-local clock = Instance.new("TextLabel")
-clock.Size = UDim2.new(1, -20, 0, 14)
-clock.Position = UDim2.fromOffset(10, 42)
-clock.BackgroundTransparency = 1
-clock.Font = Enum.Font.Code
-clock.TextSize = 10
-clock.TextXAlignment = Enum.TextXAlignment.Left
-clock.TextColor3 = Color3.fromRGB(110, 115, 125)
-clock.Text = "0s | 0 ticks"
-clock.Parent = frame
-
--- glisser-déposer
-local dragging, dragStart, startPos
-frame.InputBegan:Connect(function(i)
-  if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-    dragging = true
-    dragStart = i.Position
-    startPos = frame.Position
-  end
-end)
-UIS.InputChanged:Connect(function(i)
-  if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-    local d = i.Position - dragStart
-    frame.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
-  end
-end)
-UIS.InputEnded:Connect(function(i)
-  if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-    dragging = false
-  end
-end)
-
--- F2 masque / affiche
-local keyConn = UIS.InputBegan:Connect(function(i, gp)
-  if gp then return end
-  if i.KeyCode == Enum.KeyCode.F2 then
-    gui.Enabled = not gui.Enabled
-    print("[beacon] affichage " .. (gui.Enabled and "on" or "off"))
-  end
-end)
-
-local t0, ticks = os.clock(), 0
-local pulse = false
-
-local loop = task.spawn(function()
-  while gui.Parent do
-    task.wait(0.5)
-    ticks = ticks + 1
-    pulse = not pulse
-    dot.BackgroundColor3 = pulse and Color3.fromRGB(70, 210, 130) or Color3.fromRGB(30, 70, 48)
-    clock.Text = string.format("%ds | %d ticks", math.floor(os.clock() - t0), ticks)
-    info.Text = string.format("place %d | %s", game.PlaceId, (ticks % 8 == 0) and "vivant" or "actif")
-  end
-end)
-
-function getgenv().__Beacon.destroy()
-  pcall(function() task.cancel(loop) end)
-  pcall(function() keyConn:Disconnect() end)
-  pcall(function() gui:Destroy() end)
-  getgenv().__Beacon = nil
-  print("[beacon] retiré")
+print("[beacon] injecté — place " .. game.PlaceId)
