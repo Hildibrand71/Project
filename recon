@@ -1,82 +1,131 @@
--- recon v2 : rapport structuré commité dans le repo
-local REPO = "TON_USER/rbx-autofarm"
-local OUT = {}
-local function add(k, s) if #OUT < 4000 then table.insert(OUT, k .. "\t" .. tostring(s)) end end
-local function safe(f, ...) local ok, r = pcall(f, ...) return ok and r end
-local B = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-local function b64(s)
-  local o = {}
-  for i = 1, #s, 3 do
-    local a, b, c = s:byte(i, i + 2)
-    local n = a * 65536 + (b or 0) * 256 + (c or 0)
-    o[#o + 1] = B:sub(n // 65536 % 64 + 1, n // 65536 % 64 + 1)
-      .. B:sub(n // 4096 % 64 + 1, n // 4096 % 64 + 1)
-      .. B:sub(n // 64 % 64 + 1, n // 64 % 64 + 1)
-      .. B:sub(n % 64 + 1, n % 64 + 1)
+-- engine/beacon.lua — indicateur de vie. Ne touche à rien d'autre.
+local VERSION = "beacon v1"
+if getgenv().__Beacon then pcall(function() getgenv().__Beacon.destroy() end) end
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+
+local function host()
+  local ok, h = pcall(gethui)
+  if ok and h then return h end
+  return Players.LocalPlayer:WaitForChild("PlayerGui")
+end
+
+local gui = Instance.new("ScreenGui")
+gui.Name = "AutoBeacon"
+gui.ResetOnSpawn = false
+gui.IgnoreGuiInset = true
+gui.DisplayOrder = 999
+gui.Parent = host()
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.fromOffset(200, 60)
+frame.Position = UDim2.fromOffset(16, 16)
+frame.BackgroundColor3 = Color3.fromRGB(14, 15, 19)
+frame.BackgroundTransparency = 0.12
+frame.BorderSizePixel = 0
+frame.Active = true
+frame.Parent = gui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 6)
+corner.Parent = frame
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(70, 210, 130)
+stroke.Transparency = 0.45
+stroke.Parent = frame
+
+local dot = Instance.new("Frame")
+dot.Size = UDim2.fromOffset(8, 8)
+dot.Position = UDim2.fromOffset(10, 12)
+dot.BackgroundColor3 = Color3.fromRGB(70, 210, 130)
+dot.BorderSizePixel = 0
+dot.Parent = frame
+local dotCorner = Instance.new("UICorner")
+dotCorner.CornerRadius = UDim.new(1, 0)
+dotCorner.Parent = dot
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -28, 0, 16)
+title.Position = UDim2.fromOffset(24, 8)
+title.BackgroundTransparency = 1
+title.Font = Enum.Font.Code
+title.TextSize = 13
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.TextColor3 = Color3.fromRGB(235, 240, 240)
+title.Text = "AUTOFARM " .. VERSION
+title.Parent = frame
+
+local info = Instance.new("TextLabel")
+info.Size = UDim2.new(1, -20, 0, 16)
+info.Position = UDim2.fromOffset(10, 28)
+info.BackgroundTransparency = 1
+info.Font = Enum.Font.Code
+info.TextSize = 11
+info.TextXAlignment = Enum.TextXAlignment.Left
+info.TextColor3 = Color3.fromRGB(130, 200, 160)
+info.Text = "chargé"
+info.Parent = frame
+
+local clock = Instance.new("TextLabel")
+clock.Size = UDim2.new(1, -20, 0, 14)
+clock.Position = UDim2.fromOffset(10, 42)
+clock.BackgroundTransparency = 1
+clock.Font = Enum.Font.Code
+clock.TextSize = 10
+clock.TextXAlignment = Enum.TextXAlignment.Left
+clock.TextColor3 = Color3.fromRGB(110, 115, 125)
+clock.Text = "0s | 0 ticks"
+clock.Parent = frame
+
+-- glisser-déposer
+local dragging, dragStart, startPos
+frame.InputBegan:Connect(function(i)
+  if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+    dragging = true
+    dragStart = i.Position
+    startPos = frame.Position
   end
-  local pad = (3 - #s % 3) % 3
-  local out = table.concat(o)
-  if pad > 0 then out = out:sub(1, -1 - pad) .. string.rep("=", pad) end
-  return out
-end
-local function commit(path, data)
-  local tok = readfile("gh_token.txt"):gsub("%s", "")
-  return request({
-    Url = "https://api.github.com/repos/" .. REPO .. "/contents/" .. path,
-    Method = "PUT",
-    Headers = {
-      ["Authorization"] = "token " .. tok,
-      ["Accept"] = "application/vnd.github+json",
-      ["User-Agent"] = "recon",
-    },
-    Body = game:GetService("HttpService"):JSONEncode({ message = "recon " .. os.time(), content = b64(data) }),
-  })
-end
-
-add("meta", "place=" .. tostring(game.PlaceId) .. " universe=" .. tostring(game.GameId))
-add("meta", "executor=" .. tostring(identifyexecutor and identifyexecutor()) .. " caps=" .. tostring(not not getconnections) .. "," .. tostring(not not request))
-
-local n = 0
-for _, d in ipairs(game:GetDescendants()) do
-  n = n + 1
-  local c = d.ClassName
-  if c == "RemoteEvent" or c == "RemoteFunction" or c == "UnreliableRemoteEvent" then
-    add("remote", d:GetFullName() .. "|" .. c)
-  elseif c == "Folder" and n < 60000 then
-    add("folder", d:GetFullName())
-  elseif c == "Model" then
-    local h = d:FindFirstChildOfClass("Humanoid")
-    if h then add("mob", d:GetFullName() .. "|hp=" .. math.floor(h.MaxHealth)) end
+end)
+UIS.InputChanged:Connect(function(i)
+  if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+    local d = i.Position - dragStart
+    frame.Position = UDim2.fromOffset(startPos.X.Offset + d.X, startPos.Y.Offset + d.Y)
   end
-  if n % 400 == 0 then task.wait() end
-end
-add("count", "descendants=" .. n)
-
-for _, d in ipairs(game:GetDescendants()) do
-  for _, t in ipairs(safe(function() return game:GetService("CollectionService"):GetTags(d) end) or {}) do
-    add("tag", d:GetFullName() .. "|" .. t)
+end)
+UIS.InputEnded:Connect(function(i)
+  if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+    dragging = false
   end
-  if d:IsA("Model") or d:IsA("BasePart") then
-    for k, v in pairs(safe(function() return d:GetAttributes() end) or {}) do
-      add("attr", d:GetFullName() .. "|" .. k .. "=" .. tostring(v))
-    end
+end)
+
+-- F2 masque / affiche
+local keyConn = UIS.InputBegan:Connect(function(i, gp)
+  if gp then return end
+  if i.KeyCode == Enum.KeyCode.F2 then
+    gui.Enabled = not gui.Enabled
+    print("[beacon] affichage " .. (gui.Enabled and "on" or "off"))
   end
-end
+end)
 
-local lp = game.Players.LocalPlayer
-local hrp = lp and lp.Character and lp.Character:FindFirstChild("HumanoidRootPart")
-if hrp then
-  local before = hrp.Position
-  local target = before + Vector3.new(50, 0, 0)
-  pcall(function() hrp.CFrame = CFrame.new(target) end)
-  task.wait(1.5)
-  local after = hrp.Position
-  add("move", "test=teleport50 drift=" .. math.floor((after - target).Magnitude) .. " (0=libre, >5=serveur autoritaire)")
-end
+local t0, ticks = os.clock(), 0
+local pulse = false
 
-local body = table.concat(OUT, "\n")
-local path = "recon/out_" .. os.time() .. ".txt"
-local r = safe(commit, path, body)
-print("=== REÇU ===")
-print(r and r.Body or "commit échoué, fichier local : recon_last.txt")
-writefile("recon_last.txt", body)
+local loop = task.spawn(function()
+  while gui.Parent do
+    task.wait(0.5)
+    ticks = ticks + 1
+    pulse = not pulse
+    dot.BackgroundColor3 = pulse and Color3.fromRGB(70, 210, 130) or Color3.fromRGB(30, 70, 48)
+    clock.Text = string.format("%ds | %d ticks", math.floor(os.clock() - t0), ticks)
+    info.Text = string.format("place %d | %s", game.PlaceId, (ticks % 8 == 0) and "vivant" or "actif")
+  end
+end)
+
+function getgenv().__Beacon.destroy()
+  pcall(function() task.cancel(loop) end)
+  pcall(function() keyConn:Disconnect() end)
+  pcall(function() gui:Destroy() end)
+  getgenv().__Beacon = nil
+  print("[beacon] retiré")
